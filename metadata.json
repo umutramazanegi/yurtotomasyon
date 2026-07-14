@@ -1,0 +1,6 @@
+{
+  "name": "Yurt Otomasyon Portalı",
+  "description": "Öğrenci girişleri, oda yönetimi, yemekhane takibi, ödeme geçmişi ve arıza bildirim ekranlarını içeren kapsamlı yurt yönetim sistemi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

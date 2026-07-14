@@ -9,7 +9,8 @@ import {
   AlertCircle, 
   CheckCircle,
   HelpCircle,
-  Activity
+  Activity,
+  Trash2
 } from 'lucide-react';
 import { Issue, Student } from '../types';
 
@@ -18,13 +19,15 @@ interface IssuesProps {
   students: Student[];
   onAddIssue: (issue: Omit<Issue, 'id' | 'date' | 'status'>) => void;
   onUpdateIssueStatus: (id: string, status: 'Yeni' | 'İşlemde' | 'Çözüldü', comment?: string) => void;
+  onDeleteIssue: (id: string) => void;
 }
 
-export default function Issues({ issues, students, onAddIssue, onUpdateIssueStatus }: IssuesProps) {
+export default function Issues({ issues, students, onAddIssue, onUpdateIssueStatus, onDeleteIssue }: IssuesProps) {
   const [showAddIssueModal, setShowAddIssueModal] = useState(false);
   const [selectedIssueForAction, setSelectedIssueForAction] = useState<Issue | null>(null);
   const [resolutionComment, setResolutionComment] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Tümü' | 'Yeni' | 'İşlemde' | 'Çözüldü'>('Tümü');
+  const [issueToDeleteId, setIssueToDeleteId] = useState<string | null>(null);
 
   // Form States
   const [selectedStudentId, setSelectedStudentId] = useState('');
@@ -176,7 +179,16 @@ export default function Issues({ issues, students, onAddIssue, onUpdateIssueStat
                   <span className="block font-mono text-[10px]">{issue.date}</span>
                 </div>
 
-                <div className="flex space-x-1">
+                <div className="flex space-x-1.5 items-center">
+                  <button
+                    onClick={() => {
+                      setIssueToDeleteId(issue.id);
+                    }}
+                    className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition-colors border border-transparent hover:border-rose-100"
+                    title="Arızayı Kalıcı Olarak Sil"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                   {issue.status === 'Yeni' && (
                     <button
                       onClick={() => onUpdateIssueStatus(issue.id, 'İşlemde')}
@@ -351,6 +363,66 @@ export default function Issues({ issues, students, onAddIssue, onUpdateIssueStat
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Kayıt Kalıcı Olarak Silinsin mi? Modal (Issues) */}
+      {issueToDeleteId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-xl max-w-md w-full overflow-hidden flex flex-col">
+            {/* Header */}
+            <div className="px-6 py-5 bg-rose-50/50 border-b border-rose-100 flex items-center space-x-3">
+              <div className="p-2 bg-rose-100 text-rose-600 rounded-xl shrink-0">
+                <Trash2 className="h-6 w-6" />
+              </div>
+              <div className="flex-1">
+                <h3 className="font-sans font-bold text-slate-900 text-lg">Kayıt Kalıcı Olarak Silinsin mi?</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Bu işlem geri alınamaz.</p>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 text-sm text-slate-600">
+              {(() => {
+                const issue = issues.find(i => i.id === issueToDeleteId);
+                if (!issue) return "Seçilen arıza bildirim kaydı bulunamadı.";
+                return (
+                  <div className="space-y-3">
+                    <p>
+                      Aşağıdaki arıza bildirim kaydı sistemden kalıcı olarak silinecektir:
+                    </p>
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 font-medium space-y-1 text-slate-700">
+                      <div className="flex justify-between"><span className="text-slate-400">Başlık:</span> <span className="font-bold text-slate-900">{issue.title}</span></div>
+                      <div className="flex justify-between"><span className="text-slate-400">Oda No / Bildiren:</span> <span>Oda {issue.roomNumber} ({issue.studentName})</span></div>
+                      <div className="flex justify-between"><span className="text-slate-400">Kategori / Tarih:</span> <span>{issue.category} / {issue.date}</span></div>
+                      <div className="flex justify-between"><span className="text-slate-400">Durum:</span> <span>{issue.status}</span></div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end space-x-3">
+              <button
+                type="button"
+                onClick={() => setIssueToDeleteId(null)}
+                className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-medium text-sm transition-all cursor-pointer"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteIssue(issueToDeleteId);
+                  setIssueToDeleteId(null);
+                }}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-medium text-sm transition-all shadow-sm cursor-pointer"
+              >
+                Kalıcı Olarak Sil
+              </button>
+            </div>
           </div>
         </div>
       )}

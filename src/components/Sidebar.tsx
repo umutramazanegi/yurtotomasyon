@@ -10,17 +10,28 @@ import {
   Building,
   Pencil,
   Check,
-  X
+  X,
+  LogOut
 } from 'lucide-react';
+import { AppUser } from '../types';
 
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   dormitoryName: string;
   setDormitoryName: (name: string) => void;
+  currentUser: AppUser | null;
+  onLogout: () => void;
 }
 
-export default function Sidebar({ activeTab, setActiveTab, dormitoryName, setDormitoryName }: SidebarProps) {
+export default function Sidebar({ 
+  activeTab, 
+  setActiveTab, 
+  dormitoryName, 
+  setDormitoryName,
+  currentUser,
+  onLogout
+}: SidebarProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [tempName, setTempName] = useState(dormitoryName);
 
@@ -34,8 +45,13 @@ export default function Sidebar({ activeTab, setActiveTab, dormitoryName, setDor
     { id: 'cafeteria', name: 'Yemekhane Takibi', icon: Utensils },
     { id: 'payments', name: 'Ödeme Geçmişi', icon: CreditCard },
     { id: 'issues', name: 'Arıza Bildirimleri', icon: Wrench },
-    { id: 'setup', name: 'SQL & Setup Rehberi', icon: Database },
-  ];
+    { id: 'system', name: 'Lisans & Yedekleme', icon: Database },
+  ].filter(item => {
+    if (currentUser?.role === 'Admin') {
+      return item.id === 'system';
+    }
+    return true;
+  });
 
   const handleSaveName = () => {
     if (tempName.trim()) {
@@ -55,51 +71,62 @@ export default function Sidebar({ activeTab, setActiveTab, dormitoryName, setDor
         <div className="flex items-center space-x-3">
           <Building className="h-8 w-8 text-indigo-400 shrink-0" />
           <div className="flex-1 min-w-0">
-            {isEditing ? (
-              <div className="flex flex-col space-y-1.5">
-                <input
-                  type="text"
-                  value={tempName}
-                  onChange={(e) => setTempName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveName();
-                    if (e.key === 'Escape') handleCancelName();
-                  }}
-                  className="bg-slate-800 text-white text-sm font-sans font-semibold rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full"
-                  autoFocus
-                />
-                <div className="flex space-x-1 justify-end">
-                  <button
-                    onClick={handleSaveName}
-                    className="p-1 hover:bg-slate-700 text-emerald-400 rounded transition-colors"
-                    title="Kaydet"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={handleCancelName}
-                    className="p-1 hover:bg-slate-700 text-rose-400 rounded transition-colors"
-                    title="İptal"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+            {currentUser?.role === 'Admin' ? (
+              <div>
+                <h1 className="font-sans font-bold text-base tracking-tight text-white truncate" title="Sistem Yönetimi">
+                  Polimersoft Panel
+                </h1>
+                <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-wider mt-0.5">Sistem Yönetimi</p>
               </div>
             ) : (
-              <div className="flex items-center justify-between group">
-                <h1 className="font-sans font-bold text-base tracking-tight text-white truncate mr-1" title={dormitoryName}>
-                  {dormitoryName}
-                </h1>
-                <button
-                  onClick={() => { setTempName(dormitoryName); setIsEditing(true); }}
-                  className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-800 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all shrink-0"
-                  title="Yurt İsmini Değiştir"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <>
+                {isEditing ? (
+                  <div className="flex flex-col space-y-1.5">
+                    <input
+                      type="text"
+                      value={tempName}
+                      onChange={(e) => setTempName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveName();
+                        if (e.key === 'Escape') handleCancelName();
+                      }}
+                      className="bg-slate-800 text-white text-sm font-sans font-semibold rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full"
+                      autoFocus
+                    />
+                    <div className="flex space-x-1 justify-end">
+                      <button
+                        onClick={handleSaveName}
+                        className="p-1 hover:bg-slate-700 text-emerald-400 rounded transition-colors"
+                        title="Kaydet"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={handleCancelName}
+                        className="p-1 hover:bg-slate-700 text-rose-400 rounded transition-colors"
+                        title="İptal"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between group">
+                    <h1 className="font-sans font-bold text-base tracking-tight text-white truncate mr-1" title={dormitoryName}>
+                      {dormitoryName}
+                    </h1>
+                    <button
+                      onClick={() => { setTempName(dormitoryName); setIsEditing(true); }}
+                      className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-800 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all shrink-0"
+                      title="Yurt İsmini Değiştir"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                <p className="text-[11px] text-indigo-300 font-medium mt-0.5">Otomasyon Sistemi</p>
+              </>
             )}
-            <p className="text-[11px] text-indigo-300 font-medium mt-0.5">Otomasyon Sistemi</p>
           </div>
         </div>
       </div>
@@ -126,11 +153,41 @@ export default function Sidebar({ activeTab, setActiveTab, dormitoryName, setDor
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-800 bg-slate-950/40 text-center">
-        <span className="inline-flex items-center space-x-2 text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>MSSQL LocalDB Aktif</span>
-        </span>
+      {/* Active User Information & Logout */}
+      {currentUser && (
+        <div className="p-4 border-t border-slate-800 bg-slate-950/20 flex flex-col space-y-3 shrink-0">
+          <div className="flex items-center space-x-2.5">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center font-bold text-white shadow-md text-sm uppercase">
+              {currentUser.fullName.slice(0, 2)}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-white truncate leading-tight">{currentUser.fullName}</p>
+              <div className="flex items-center space-x-1.5 mt-0.5">
+                <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                  currentUser.role === 'Admin' ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/20' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {currentUser.role}
+                </span>
+                <span className="text-[9px] text-slate-500 font-mono">@{currentUser.username}</span>
+              </div>
+            </div>
+          </div>
+          
+          <button
+            onClick={onLogout}
+            className="w-full py-2 px-3 border border-slate-800 hover:border-slate-700 bg-slate-900/50 hover:bg-slate-800/50 text-slate-400 hover:text-white rounded-xl text-xs font-semibold transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Oturumu Kapat</span>
+          </button>
+        </div>
+      )}
+
+      <div className="p-4 border-t border-slate-800/80 bg-slate-950/50 text-center shrink-0">
+        <div className="text-[10px] text-slate-500 font-sans leading-relaxed">
+          <p className="font-semibold text-slate-400">Polimersoft</p>
+          <p className="mt-0.5 text-[9px] text-slate-600">Sistem Lisans Sahibi © 2026</p>
+        </div>
       </div>
     </div>
   );

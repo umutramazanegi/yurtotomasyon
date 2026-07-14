@@ -29,7 +29,7 @@ export default function Rooms({
   onUpdateRoomStatus, 
   onDeleteRoom 
 }: RoomsProps) {
-  const [selectedBlock, setSelectedBlock] = useState<'Tümü' | 'A' | 'B'>('Tümü');
+  const [selectedBlock, setSelectedBlock] = useState<string>('Tümü');
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
   const [roomToDeleteId, setRoomToDeleteId] = useState<string | null>(null);
   const [roomToDeleteNumber, setRoomToDeleteNumber] = useState<string>('');
@@ -38,7 +38,9 @@ export default function Rooms({
   // New Room Form States
   const [roomNumber, setRoomNumber] = useState('');
   const [capacity, setCapacity] = useState('4');
-  const [block, setBlock] = useState<'A' | 'B'>('A');
+  const [block, setBlock] = useState('A');
+
+  const uniqueBlocks = Array.from(new Set(rooms.map(room => room.block))).sort();
   const [floor, setFloor] = useState('1');
   const [price, setPrice] = useState('4500');
   const [status, setStatus] = useState<'Mevcut' | 'Dolu' | 'Bakımda'>('Mevcut');
@@ -99,12 +101,12 @@ export default function Rooms({
           <Filter className="h-4.5 w-4.5 text-slate-400" />
           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Blok Filtresi</span>
         </div>
-        <div className="flex space-x-1.5 bg-slate-50 p-1 rounded-xl">
-          {(['Tümü', 'A', 'B'] as const).map((b) => (
+        <div className="flex space-x-1.5 bg-slate-50 p-1 rounded-xl overflow-x-auto max-w-full">
+          {['Tümü', ...uniqueBlocks].map((b) => (
             <button
               key={b}
               onClick={() => setSelectedBlock(b)}
-              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                 selectedBlock === b 
                   ? 'bg-white text-slate-900 shadow-sm border border-slate-100' 
                   : 'text-slate-400 hover:text-slate-700'
@@ -291,29 +293,34 @@ export default function Rooms({
 
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Maksimum Kapasite</label>
-                  <select
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="100"
+                    placeholder="Örn: 4"
                     value={capacity}
                     onChange={(e) => setCapacity(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="1">1 Kişilik</option>
-                    <option value="2">2 Kişilik</option>
-                    <option value="3">3 Kişilik</option>
-                    <option value="4">4 Kişilik</option>
-                    <option value="6">6 Kişilik</option>
-                  </select>
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Blok</label>
-                  <select
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Blok (A, B, C...)</label>
+                  <input
+                    type="text"
+                    required
+                    list="blocks-list"
+                    placeholder="Örn: A veya Erkek"
                     value={block}
-                    onChange={(e) => setBlock(e.target.value as 'A' | 'B')}
+                    onChange={(e) => setBlock(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="A">A Blok</option>
-                    <option value="B">B Blok</option>
-                  </select>
+                  />
+                  <datalist id="blocks-list">
+                    {uniqueBlocks.map(b => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
                 </div>
 
                 <div>

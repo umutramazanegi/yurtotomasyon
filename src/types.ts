@@ -26,7 +26,7 @@ export interface Room {
   roomNumber: string;
   capacity: number;
   currentCount: number;
-  block: 'A' | 'B';
+  block: string;
   floor: number;
   price: number;
   status: 'Mevcut' | 'Dolu' | 'Bakımda';
@@ -73,3 +73,22 @@ export interface Issue {
   date: string;
   comment?: string;
 }
+
+export interface LicenseInfo {
+  key: string;
+  type: '1-Ay' | '3-Ay' | '6-Ay' | '1-Yıl' | 'Deneme';
+  activatedAt: string;
+  expiresAt: string;
+  isValid: boolean;
+}
+
+export interface AppUser {
+  id: string;
+  username: string;
+  fullName: string;
+  role: 'Admin' | 'Personel';
+  createdAt: string;
+  licenseExpiresAt?: string;
+}
+
+

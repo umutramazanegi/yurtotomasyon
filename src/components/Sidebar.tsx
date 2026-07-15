@@ -14,6 +14,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { AppUser } from '../types';
+import { getDaysRemaining } from '../licenseUtils';
 
 interface SidebarProps {
   activeTab: string;
@@ -40,10 +41,10 @@ export default function Sidebar({
   }, [dormitoryName]);
   const menuItems = [
     { id: 'overview', name: 'Genel Bakış', icon: LayoutDashboard },
-    { id: 'students', name: 'Öğrenci Yönetimi', icon: Users },
+    { id: 'students', name: 'Üye Yönetimi', icon: Users },
     { id: 'rooms', name: 'Oda Yönetimi', icon: BedDouble },
     { id: 'cafeteria', name: 'Yemekhane Takibi', icon: Utensils },
-    { id: 'payments', name: 'Ödeme Geçmişi', icon: CreditCard },
+    { id: 'payments', name: 'Gelir-Gider & Bilanço', icon: CreditCard },
     { id: 'issues', name: 'Arıza Bildirimleri', icon: Wrench },
     { id: 'system', name: 'Lisans & Yedekleme', icon: Database },
   ].filter(item => {
@@ -118,7 +119,7 @@ export default function Sidebar({
                     <button
                       onClick={() => { setTempName(dormitoryName); setIsEditing(true); }}
                       className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-slate-800 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all shrink-0"
-                      title="Yurt İsmini Değiştir"
+                      title="Apart İsmini Değiştir"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -169,6 +170,24 @@ export default function Sidebar({
                   {currentUser.role}
                 </span>
                 <span className="text-[9px] text-slate-500 font-mono">@{currentUser.username}</span>
+              </div>
+              <div className="mt-1.5">
+                {currentUser.role === 'Admin' ? (
+                  <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">Lisans: Sınırsız / Süresiz</span>
+                ) : (
+                  (() => {
+                    const days = currentUser.licenseExpiresAt ? getDaysRemaining(currentUser.licenseExpiresAt) : 0;
+                    return (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        days <= 15 
+                          ? 'bg-amber-500/10 text-amber-300 border-amber-500/20' 
+                          : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/20'
+                      }`}>
+                        Lisans: {days > 0 ? `${days} Gün Kaldı` : 'Süresi Doldu'}
+                      </span>
+                    );
+                  })()
+                )}
               </div>
             </div>
           </div>

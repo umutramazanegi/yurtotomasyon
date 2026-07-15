@@ -91,4 +91,13 @@ export interface AppUser {
   licenseExpiresAt?: string;
 }
 
+export interface Expense {
+  id: string;
+  category: 'Elektrik' | 'Su' | 'Doğalgaz' | 'Personel' | 'Temizlik' | 'Yemekhane' | 'Diğer';
+  title: string;
+  amount: number;
+  date: string;
+  notes?: string;
+}
+
 

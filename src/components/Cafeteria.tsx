@@ -90,7 +90,7 @@ export default function Cafeteria({
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
         <div>
           <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Yemekhane Takibi</h2>
-          <p className="text-sm text-slate-500">Haftalık yemek menüsü yönetimi, günlük yemek dağıtımı ve öğrenci porsiyon takipleri.</p>
+          <p className="text-sm text-slate-500">Haftalık yemek menüsü yönetimi, günlük yemek dağıtımı ve üye porsiyon takipleri.</p>
         </div>
       </div>
 
@@ -105,14 +105,14 @@ export default function Cafeteria({
 
           <form onSubmit={handleLogMealSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Öğrenci</label>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Üye</label>
               <select
                 value={selectedStudentId}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
                 required
                 className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                <option value="">-- Öğrenci Seçiniz --</option>
+                <option value="">-- Üye Seçiniz --</option>
                 {students.map((student) => (
                   <option key={student.id} value={student.id}>
                     {student.name} {student.surname} ({student.roomNumber}. Oda)

@@ -10,7 +10,7 @@ import SystemSettings from './components/SystemSettings';
 import Login from './components/Login';
 
 import { validateLicenseKey, calculateExpiryDate, getDaysRemaining } from './licenseUtils';
-import { Student, Room, StudentLog, MealMenu, MealLog, Payment, Issue, LicenseInfo, AppUser } from './types';
+import { Student, Room, StudentLog, MealMenu, MealLog, Payment, Issue, LicenseInfo, AppUser, Expense } from './types';
 import { 
   initialStudents, 
   initialRooms, 
@@ -18,7 +18,8 @@ import {
   initialMealMenu, 
   initialMealLogs, 
   initialPayments, 
-  initialIssues 
+  initialIssues,
+  initialExpenses
 } from './data';
 
 export default function App() {
@@ -32,45 +33,119 @@ export default function App() {
     }
     return 'overview';
   });
+
+  // Helper to determine active prefix and user status
+  const getActiveUserContext = () => {
+    const savedUser = localStorage.getItem('yurt_current_user');
+    if (savedUser) {
+      try {
+        const u = JSON.parse(savedUser) as AppUser;
+        const username = u.username.toLowerCase();
+        const isNewUser = username !== 'admin' && username !== 'personel';
+        return { isNewUser, prefix: `yurt_user_${username}`, loggedIn: true };
+      } catch (e) {}
+    }
+    return { isNewUser: false, prefix: '', loggedIn: false };
+  };
+
   const [dormitoryName, setDormitoryName] = useState<string>(() => {
-    const saved = localStorage.getItem('yurt_name');
-    return saved || 'Hisar Yurdu';
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_name`);
+      if (saved) return saved;
+    }
+    const savedGlobal = localStorage.getItem('yurt_name');
+    return savedGlobal || 'Polimersoft Apartı';
   });
 
   // Load from LocalStorage or fallback to initial data
   const [students, setStudents] = useState<Student[]>(() => {
-    const saved = localStorage.getItem('yurt_students');
-    return saved ? JSON.parse(saved) : initialStudents;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_students`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_students');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialStudents;
   });
 
   const [rooms, setRooms] = useState<Room[]>(() => {
-    const saved = localStorage.getItem('yurt_rooms');
-    return saved ? JSON.parse(saved) : initialRooms;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_rooms`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) {
+        return initialRooms.map(r => ({ ...r, currentCount: 0, status: r.status === 'Dolu' ? 'Mevcut' : r.status }));
+      }
+    }
+    const savedGlobal = localStorage.getItem('yurt_rooms');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialRooms;
   });
 
   const [logs, setLogs] = useState<StudentLog[]>(() => {
-    const saved = localStorage.getItem('yurt_logs');
-    return saved ? JSON.parse(saved) : initialStudentLogs;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_logs`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_logs');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialStudentLogs;
   });
 
   const [menu, setMenu] = useState<MealMenu[]>(() => {
-    const saved = localStorage.getItem('yurt_menu');
-    return saved ? JSON.parse(saved) : initialMealMenu;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_menu`);
+      if (saved) return JSON.parse(saved);
+    }
+    const savedGlobal = localStorage.getItem('yurt_menu');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialMealMenu;
   });
 
   const [mealLogs, setMealLogs] = useState<MealLog[]>(() => {
-    const saved = localStorage.getItem('yurt_meal_logs');
-    return saved ? JSON.parse(saved) : initialMealLogs;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_meal_logs`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_meal_logs');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialMealLogs;
   });
 
   const [payments, setPayments] = useState<Payment[]>(() => {
-    const saved = localStorage.getItem('yurt_payments');
-    return saved ? JSON.parse(saved) : initialPayments;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_payments`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_payments');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialPayments;
   });
 
   const [issues, setIssues] = useState<Issue[]>(() => {
-    const saved = localStorage.getItem('yurt_issues');
-    return saved ? JSON.parse(saved) : initialIssues;
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_issues`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_issues');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialIssues;
+  });
+
+  const [expenses, setExpenses] = useState<Expense[]>(() => {
+    const ctx = getActiveUserContext();
+    if (ctx.loggedIn) {
+      const saved = localStorage.getItem(`${ctx.prefix}_expenses`);
+      if (saved) return JSON.parse(saved);
+      if (ctx.isNewUser) return [];
+    }
+    const savedGlobal = localStorage.getItem('yurt_expenses');
+    return savedGlobal ? JSON.parse(savedGlobal) : initialExpenses;
   });
 
   const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => {
@@ -113,13 +188,12 @@ export default function App() {
         username: 'admin',
         fullName: 'Sistem Yöneticisi',
         role: 'Admin',
-        createdAt: '2026-07-14',
-        licenseExpiresAt: '2030-01-01'
+        createdAt: '2026-07-14'
       },
       {
         id: 'user-personel',
         username: 'personel',
-        fullName: 'Yurt Personeli',
+        fullName: 'Apart Personeli',
         role: 'Personel',
         createdAt: '2026-07-14',
         licenseExpiresAt: '2027-07-14'
@@ -160,40 +234,158 @@ export default function App() {
 
   // Save to LocalStorage whenever states change
   useEffect(() => {
-    localStorage.setItem('yurt_students', JSON.stringify(students));
-  }, [students]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_students`, JSON.stringify(students));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_students', JSON.stringify(students));
+    }
+  }, [students, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_rooms', JSON.stringify(rooms));
-  }, [rooms]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_rooms`, JSON.stringify(rooms));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_rooms', JSON.stringify(rooms));
+    }
+  }, [rooms, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_logs', JSON.stringify(logs));
-  }, [logs]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_logs`, JSON.stringify(logs));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_logs', JSON.stringify(logs));
+    }
+  }, [logs, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_menu', JSON.stringify(menu));
-  }, [menu]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_menu`, JSON.stringify(menu));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_menu', JSON.stringify(menu));
+    }
+  }, [menu, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_meal_logs', JSON.stringify(mealLogs));
-  }, [mealLogs]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_meal_logs`, JSON.stringify(mealLogs));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_meal_logs', JSON.stringify(mealLogs));
+    }
+  }, [mealLogs, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_payments', JSON.stringify(payments));
-  }, [payments]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_payments`, JSON.stringify(payments));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_payments', JSON.stringify(payments));
+    }
+  }, [payments, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_issues', JSON.stringify(issues));
-  }, [issues]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_issues`, JSON.stringify(issues));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_issues', JSON.stringify(issues));
+    }
+  }, [issues, currentUser]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_expenses`, JSON.stringify(expenses));
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_expenses', JSON.stringify(expenses));
+    }
+  }, [expenses, currentUser]);
 
   useEffect(() => {
     localStorage.setItem('yurt_license', JSON.stringify(licenseInfo));
   }, [licenseInfo]);
 
   useEffect(() => {
-    localStorage.setItem('yurt_name', dormitoryName);
-  }, [dormitoryName]);
+    if (!currentUser) return;
+    const username = currentUser.username.toLowerCase();
+    const prefix = `yurt_user_${username}`;
+    localStorage.setItem(`${prefix}_name`, dormitoryName);
+    if (username === 'admin' || username === 'personel') {
+      localStorage.setItem('yurt_name', dormitoryName);
+    }
+  }, [dormitoryName, currentUser]);
+
+  // Load user-specific data on login/logout or current user change
+  useEffect(() => {
+    const username = currentUser ? currentUser.username.toLowerCase() : '';
+    const loggedIn = !!currentUser;
+    const isNewUser = loggedIn && username !== 'admin' && username !== 'personel';
+    const prefix = loggedIn ? `yurt_user_${username}` : '';
+
+    if (loggedIn) {
+      const savedName = localStorage.getItem(`${prefix}_name`) || localStorage.getItem('yurt_name') || 'Polimersoft Apartı';
+      setDormitoryName(savedName);
+
+      const savedStudents = localStorage.getItem(`${prefix}_students`);
+      setStudents(savedStudents ? JSON.parse(savedStudents) : (isNewUser ? [] : initialStudents));
+
+      const savedRooms = localStorage.getItem(`${prefix}_rooms`);
+      if (savedRooms) {
+        setRooms(JSON.parse(savedRooms));
+      } else {
+        setRooms(isNewUser ? initialRooms.map(r => ({ ...r, currentCount: 0, status: r.status === 'Dolu' ? 'Mevcut' : r.status })) : initialRooms);
+      }
+
+      const savedLogs = localStorage.getItem(`${prefix}_logs`);
+      setLogs(savedLogs ? JSON.parse(savedLogs) : (isNewUser ? [] : initialStudentLogs));
+
+      const savedMenu = localStorage.getItem(`${prefix}_menu`);
+      setMenu(savedMenu ? JSON.parse(savedMenu) : initialMealMenu);
+
+      const savedMealLogs = localStorage.getItem(`${prefix}_meal_logs`);
+      setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : (isNewUser ? [] : initialMealLogs));
+
+      const savedPayments = localStorage.getItem(`${prefix}_payments`);
+      setPayments(savedPayments ? JSON.parse(savedPayments) : (isNewUser ? [] : initialPayments));
+
+      const savedIssues = localStorage.getItem(`${prefix}_issues`);
+      setIssues(savedIssues ? JSON.parse(savedIssues) : (isNewUser ? [] : initialIssues));
+
+      const savedExpenses = localStorage.getItem(`${prefix}_expenses`);
+      setExpenses(savedExpenses ? JSON.parse(savedExpenses) : (isNewUser ? [] : initialExpenses));
+    } else {
+      // Not logged in (or logging out)
+      setDormitoryName(localStorage.getItem('yurt_name') || 'Polimersoft Apartı');
+      const savedStudents = localStorage.getItem('yurt_students');
+      setStudents(savedStudents ? JSON.parse(savedStudents) : initialStudents);
+      const savedRooms = localStorage.getItem('yurt_rooms');
+      setRooms(savedRooms ? JSON.parse(savedRooms) : initialRooms);
+      const savedLogs = localStorage.getItem('yurt_logs');
+      setLogs(savedLogs ? JSON.parse(savedLogs) : initialStudentLogs);
+      const savedMenu = localStorage.getItem('yurt_menu');
+      setMenu(savedMenu ? JSON.parse(savedMenu) : initialMealMenu);
+      const savedMealLogs = localStorage.getItem('yurt_meal_logs');
+      setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : initialMealLogs);
+      const savedPayments = localStorage.getItem('yurt_payments');
+      setPayments(savedPayments ? JSON.parse(savedPayments) : initialPayments);
+      const savedIssues = localStorage.getItem('yurt_issues');
+      setIssues(savedIssues ? JSON.parse(savedIssues) : initialIssues);
+      const savedExpenses = localStorage.getItem('yurt_expenses');
+      setExpenses(savedExpenses ? JSON.parse(savedExpenses) : initialExpenses);
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     localStorage.setItem('yurt_users', JSON.stringify(users));
@@ -252,7 +444,7 @@ export default function App() {
       fullName: fullName.trim(),
       role,
       createdAt: new Date().toISOString().split('T')[0],
-      licenseExpiresAt: licenseExpiresAt || '2027-07-14'
+      licenseExpiresAt: role === 'Admin' ? undefined : (licenseExpiresAt || '2027-07-14')
     };
 
     setUsers(prev => [...prev, newUser]);
@@ -279,11 +471,12 @@ export default function App() {
   const handleEditUser = (userId: string, updatedFields: { fullName: string; role?: 'Admin' | 'Personel'; password?: string; licenseExpiresAt?: string }) => {
     setUsers(prev => prev.map(u => {
       if (u.id === userId) {
+        const newRole = updatedFields.role !== undefined ? updatedFields.role : u.role;
         return {
           ...u,
           fullName: updatedFields.fullName,
-          role: updatedFields.role !== undefined ? updatedFields.role : u.role,
-          licenseExpiresAt: updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : u.licenseExpiresAt
+          role: newRole,
+          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : u.licenseExpiresAt)
         };
       }
       return u;
@@ -302,11 +495,12 @@ export default function App() {
     if (currentUser && currentUser.id === userId) {
       setCurrentUser(prev => {
         if (!prev) return null;
+        const newRole = updatedFields.role !== undefined ? updatedFields.role : prev.role;
         return {
           ...prev,
           fullName: updatedFields.fullName,
-          role: updatedFields.role !== undefined ? updatedFields.role : prev.role,
-          licenseExpiresAt: updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : prev.licenseExpiresAt
+          role: newRole,
+          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : prev.licenseExpiresAt)
         };
       });
     }
@@ -365,7 +559,7 @@ export default function App() {
     const formattedDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     
     a.href = url;
-    a.download = `polimersoft_yurt_otomasyon_yedek_${formattedDate}.json`;
+    a.download = `polimersoft_apart_otomasyon_yedek_${formattedDate}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -492,6 +686,16 @@ export default function App() {
     };
 
     setLogs(prev => [...prev, newLog]);
+  };
+
+  // Handler: Delete Entry/Exit Log
+  const handleDeleteLog = (id: string) => {
+    setLogs(prev => prev.filter(log => log.id !== id));
+  };
+
+  // Handler: Clear All Entry/Exit Logs
+  const handleClearAllLogs = () => {
+    setLogs([]);
   };
 
   // Handler: Add Room
@@ -639,6 +843,20 @@ export default function App() {
     }
   };
 
+  // Handler: Add Expense
+  const handleAddExpense = (newExpenseData: Omit<Expense, 'id'>) => {
+    const newExpense: Expense = {
+      ...newExpenseData,
+      id: 'ex_' + Date.now()
+    };
+    setExpenses(prev => [...prev, newExpense]);
+  };
+
+  // Handler: Delete Expense
+  const handleDeleteExpense = (id: string) => {
+    setExpenses(prev => prev.filter(ex => ex.id !== id));
+  };
+
   // Handler: Add Issue
   const handleAddIssue = (newIssueData: Omit<Issue, 'id' | 'date' | 'status'>) => {
     const date = new Date();
@@ -681,6 +899,8 @@ export default function App() {
             issues={issues} 
             logs={logs}
             onAddLog={handleAddLog}
+            onDeleteLog={handleDeleteLog}
+            onClearAllLogs={handleClearAllLogs}
             setActiveTab={setActiveTab}
             dormitoryName={dormitoryName}
             setDormitoryName={setDormitoryName}
@@ -725,6 +945,9 @@ export default function App() {
             onAddMultiplePayments={handleAddMultiplePayments}
             onUpdatePaymentStatus={handleUpdatePaymentStatus}
             onDeletePayment={handleDeletePayment}
+            expenses={expenses}
+            onAddExpense={handleAddExpense}
+            onDeleteExpense={handleDeleteExpense}
           />
         );
       case 'issues':
@@ -765,7 +988,7 @@ export default function App() {
   };
 
   const daysRemaining = getDaysRemaining(licenseInfo.expiresAt);
-  const isLicenseExpired = daysRemaining <= 0;
+  const isLicenseExpired = currentUser?.role === 'Admin' ? false : (daysRemaining <= 0);
 
   if (!currentUser) {
     return (
@@ -803,7 +1026,7 @@ export default function App() {
               <div className="space-y-2">
                 <h3 className="font-sans font-bold text-2xl text-slate-900">Yazılım Lisans Süreniz Sona Erdi!</h3>
                 <p className="text-sm text-slate-500 max-w-md mx-auto">
-                  Polimersoft Yurt Otomasyonu'nu kullanmaya devam edebilmek için geçerli bir lisans anahtarı girmeniz gerekmektedir.
+                  Polimersoft Apart Otomasyonu'nu kullanmaya devam edebilmek için geçerli bir lisans anahtarı girmeniz gerekmektedir.
                 </p>
               </div>
 

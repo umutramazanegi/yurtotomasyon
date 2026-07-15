@@ -10,7 +10,8 @@ import {
   Building, 
   X, 
   Users,
-  ShieldAlert
+  ShieldAlert,
+  Download
 } from 'lucide-react';
 import { Room, Student } from '../types';
 
@@ -77,13 +78,40 @@ export default function Rooms({
     return students.filter(s => s.roomNumber === roomNo && s.status === 'Aktif');
   };
 
+  // Excel (CSV) Export for Room Occupants
+  const handleExportRoomOccupantsToExcel = (roomNo: string, occupantsList: Student[]) => {
+    const headers = ['TC Kimlik No', 'Adı', 'Soyadı', 'Telefon', 'E-Posta', 'Oda Numarası', 'Veli Adı', 'Veli Telefon', 'Bakiye', 'Durum'];
+    const rows = occupantsList.map(student => [
+      student.tcNo,
+      student.name,
+      student.surname,
+      student.phone,
+      student.email,
+      student.roomNumber,
+      student.guardianName,
+      student.guardianPhone,
+      student.balance.toString(),
+      student.status
+    ]);
+
+    const csvContent = "\uFEFF" + [headers, ...rows].map(e => e.map(val => `"${(val || '').replace(/"/g, '""')}"`).join(";")).join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `oda_${roomNo}_kalan_uye_listesi_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header section */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
         <div>
           <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Oda Yönetimi</h2>
-          <p className="text-sm text-slate-500">Yurt blokları, oda doluluk oranları, teknik bakım durumları ve oda ücretleri.</p>
+          <p className="text-sm text-slate-500">Apart blokları, oda doluluk oranları, teknik bakım durumları ve oda ücretleri.</p>
         </div>
         
         <button
@@ -174,7 +202,7 @@ export default function Rooms({
                 <div className="px-5 pt-4">
                   <div className="flex justify-between items-center text-xs font-medium text-slate-500 mb-1.5">
                     <span>Doluluk</span>
-                    <span>{occupants.length} / {room.capacity} Öğrenci</span>
+                    <span>{occupants.length} / {room.capacity} Üye</span>
                   </div>
                   <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                     <div 
@@ -193,7 +221,20 @@ export default function Rooms({
                 {/* Occupants list (inner card) */}
                 <div className="p-5 flex-1 flex flex-col justify-between">
                   <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Odadakiler</span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Odadakiler</span>
+                      {occupants.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleExportRoomOccupantsToExcel(room.roomNumber, occupants)}
+                          className="flex items-center space-x-1 text-[10px] font-semibold text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 px-1.5 py-0.5 rounded transition-all cursor-pointer border border-emerald-100"
+                          title="Odada Kalan Üyeleri Excel Olarak İndir"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>Excel İndir</span>
+                        </button>
+                      )}
+                    </div>
                     {occupants.length === 0 ? (
                       <span className="text-xs text-slate-400 italic block py-1">Oda boş</span>
                     ) : (
@@ -239,7 +280,7 @@ export default function Rooms({
                     <button
                       onClick={() => {
                         if (occupants.length > 0) {
-                          setRoomAlertMessage(`Oda No: ${room.roomNumber} - İçinde aktif öğrenci (${occupants.length} kişi) bulunan oda silinemez! Öncelikle öğrencileri başka odaya aktarmalı veya kayıtlarını silmelisiniz.`);
+                          setRoomAlertMessage(`Oda No: ${room.roomNumber} - İçinde aktif üye (${occupants.length} kişi) bulunan oda silinemez! Öncelikle üyeleri başka odaya aktarmalı veya kayıtlarını silmelisiniz.`);
                           return;
                         }
                         setRoomToDeleteId(room.id);

@@ -11,7 +11,8 @@ import {
   User, 
   ShieldAlert, 
   X,
-  UserCheck
+  UserCheck,
+  Download
 } from 'lucide-react';
 import { Student, Room } from '../types';
 
@@ -111,22 +112,60 @@ export default function Students({
     setShowAddModal(true);
   };
 
+  // Excel (CSV) Export Handler
+  const handleExportToExcel = () => {
+    const headers = ['TC Kimlik No', 'Adı', 'Soyadı', 'Telefon', 'E-Posta', 'Oda Numarası', 'Veli Adı', 'Veli Telefon', 'Bakiye', 'Durum'];
+    const rows = filteredStudents.map(student => [
+      student.tcNo,
+      student.name,
+      student.surname,
+      student.phone,
+      student.email,
+      student.roomNumber,
+      student.guardianName,
+      student.guardianPhone,
+      student.balance.toString(),
+      student.status
+    ]);
+
+    // Format with semicolons for perfect Turkish Excel compatibility
+    const csvContent = "\uFEFF" + [headers, ...rows].map(e => e.map(val => `"${(val || '').replace(/"/g, '""')}"`).join(";")).join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `apart_uye_listesi_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header section */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
         <div>
-          <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Öğrenci Yönetimi</h2>
-          <p className="text-sm text-slate-500">Yurtta kayıtlı öğrencilerin detayları, oda bilgileri ve iletişim kanalları.</p>
+          <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Üye Yönetimi</h2>
+          <p className="text-sm text-slate-500">Apartta kayıtlı üyelerin detayları, oda bilgileri ve iletişim kanalları.</p>
         </div>
         
-        <button
-          onClick={() => { resetForm(); setShowAddModal(true); }}
-          className="flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-4 py-2.5 rounded-xl transition-all shadow-sm cursor-pointer self-start md:self-auto text-sm"
-        >
-          <UserPlus className="h-4.5 w-4.5" />
-          <span>Yeni Öğrenci Kaydet</span>
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleExportToExcel}
+            className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2.5 rounded-xl transition-all shadow-sm cursor-pointer text-sm"
+          >
+            <Download className="h-4.5 w-4.5" />
+            <span>Excel Olarak İndir</span>
+          </button>
+
+          <button
+            onClick={() => { resetForm(); setShowAddModal(true); }}
+            className="flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-4 py-2.5 rounded-xl transition-all shadow-sm cursor-pointer text-sm"
+          >
+            <UserPlus className="h-4.5 w-4.5" />
+            <span>Yeni Üye Kaydet</span>
+          </button>
+        </div>
       </div>
 
       {/* Search and Filters */}
@@ -149,7 +188,7 @@ export default function Students({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50/75 border-b border-slate-100 text-slate-400 text-xs font-bold uppercase tracking-wider">
-                <th className="px-6 py-4">Öğrenci Bilgileri</th>
+                <th className="px-6 py-4">Üye Bilgileri</th>
                 <th className="px-6 py-4">TC Kimlik / İletişim</th>
                 <th className="px-6 py-4">Oda No</th>
                 <th className="px-6 py-4">Veli Bilgileri</th>
@@ -162,7 +201,7 @@ export default function Students({
               {filteredStudents.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
-                    Öğrenci bulunamadı.
+                    Üye bulunamadı.
                   </td>
                 </tr>
               ) : (
@@ -224,7 +263,7 @@ export default function Students({
                         <button
                           onClick={() => handleEditClick(student)}
                           className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-indigo-600 rounded-lg transition-colors cursor-pointer"
-                          title="Öğrenci Bilgisini Güncelle"
+                          title="Üye Bilgisini Güncelle"
                         >
                           <Edit className="h-4.5 w-4.5" />
                         </button>
@@ -234,7 +273,7 @@ export default function Students({
                             setStudentToDeleteName(`${student.name} ${student.surname}`);
                           }}
                           className="p-1.5 hover:bg-rose-50 text-slate-600 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
-                          title="Öğrenci Kaydını Sil"
+                          title="Üye Kaydını Sil"
                         >
                           <Trash2 className="h-4.5 w-4.5" />
                         </button>
@@ -257,7 +296,7 @@ export default function Students({
               <div className="flex items-center space-x-2">
                 <Users className="h-5 w-5 text-indigo-600" />
                 <h3 className="font-sans font-bold text-slate-900">
-                  {editingStudent ? 'Öğrenci Bilgilerini Güncelle' : 'Yeni Öğrenci Kaydet'}
+                  {editingStudent ? 'Üye Bilgilerini Güncelle' : 'Yeni Üye Kaydet'}
                 </h3>
               </div>
               <button
@@ -333,7 +372,7 @@ export default function Students({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ahmet@yurt.edu.tr"
+                    placeholder="ahmet@apart.com"
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
@@ -427,7 +466,7 @@ export default function Students({
                   type="submit"
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium text-sm transition-all shadow-sm cursor-pointer"
                 >
-                  {editingStudent ? 'Güncelle' : 'Öğrenciyi Kaydet'}
+                  {editingStudent ? 'Güncelle' : 'Üyeyi Kaydet'}
                 </button>
               </div>
             </form>
@@ -445,7 +484,7 @@ export default function Students({
             </div>
             
             <p className="text-slate-600 text-sm leading-relaxed">
-              <strong>{studentToDeleteName}</strong> isimli öğrencinin kaydını <span className="text-rose-600 font-semibold">KALICI olarak</span> silmek istediğinize emin misiniz? Bu işlem geri alınamaz ve tüm verileri silinecektir!
+              <strong>{studentToDeleteName}</strong> isimli üyenin kaydını <span className="text-rose-600 font-semibold">KALICI olarak</span> silmek istediğinize emin misiniz? Bu işlem geri alınamaz ve tüm verileri silinecektir!
             </p>
             
             <div className="flex space-x-3 justify-end pt-2">

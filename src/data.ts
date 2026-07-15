@@ -1,4 +1,4 @@
-import { Student, Room, StudentLog, MealMenu, MealLog, Payment, Issue } from './types';
+import { Student, Room, StudentLog, MealMenu, MealLog, Payment, Issue, Expense } from './types';
 
 export const initialStudents: Student[] = [
   {
@@ -147,4 +147,12 @@ export const initialIssues: Issue[] = [
     date: '2026-07-10',
     comment: 'Priz sökülerek gevşeyen kablo bağlantısı sıkıştırıldı ve sigortası yenilendi.'
   }
+];
+
+export const initialExpenses: Expense[] = [
+  { id: 'ex1', category: 'Elektrik', title: 'A Blok Temmuz Elektrik Faturası', amount: 3450, date: '2026-07-10', notes: 'Enerjisa otomatik ödemeli' },
+  { id: 'ex2', category: 'Su', title: 'Temmuz Su Gideri', amount: 1280, date: '2026-07-12', notes: 'ASKİ faturası' },
+  { id: 'ex3', category: 'Doğalgaz', title: 'Haziran Doğalgaz Faturası', amount: 4890, date: '2026-07-05', notes: 'Başkentgaz gecikmeli fatura' },
+  { id: 'ex4', category: 'Diğer', title: 'Yemekhane Mutfak Malzemeleri', amount: 5600, date: '2026-07-08', notes: 'Toptan bakliyat ve yağ alımı' },
+  { id: 'ex5', category: 'Personel', title: 'Personel Maaş Ödemeleri', amount: 24000, date: '2026-07-01', notes: 'Temmuz başı avans ve maaşlar' }
 ];

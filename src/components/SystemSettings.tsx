@@ -259,7 +259,7 @@ export default function SystemSettings({
       {/* Header */}
       <div>
         <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Sistem, Lisans & Yedekleme Yönetimi</h2>
-        <p className="text-sm text-slate-500">Yurt otomasyonu veri güvenliği, yedek indirme, veri geri yükleme ve lisanslama sihirbazı.</p>
+        <p className="text-sm text-slate-500">Apart otomasyonu veri güvenliği, yedek indirme, veri geri yükleme ve lisanslama sihirbazı.</p>
       </div>
 
       {/* Main Grid */}
@@ -288,11 +288,13 @@ export default function SystemSettings({
               </div>
               <div>
                 <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                  isExpired 
-                    ? 'bg-rose-100 text-rose-700' 
-                    : 'bg-emerald-100 text-emerald-700'
+                  currentUser?.role === 'Admin'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : isExpired 
+                      ? 'bg-rose-100 text-rose-700' 
+                      : 'bg-emerald-100 text-emerald-700'
                 }`}>
-                  {isExpired ? 'SÜRESİ DOLDU' : 'AKTİF LİSANS'}
+                  {currentUser?.role === 'Admin' ? 'SINIRSIZ LİSANS' : (isExpired ? 'SÜRESİ DOLDU' : 'AKTİF LİSANS')}
                 </span>
               </div>
             </div>
@@ -301,19 +303,23 @@ export default function SystemSettings({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
                   <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block">Lisans Türü</span>
-                  <span className="text-lg font-bold text-slate-800 mt-1 block">{licenseInfo.type} Lisansı</span>
+                  <span className="text-lg font-bold text-slate-800 mt-1 block">
+                    {currentUser?.role === 'Admin' ? 'Sınırsız Admin Lisansı' : `${licenseInfo.type} Lisansı`}
+                  </span>
                 </div>
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
                   <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block">Kalan Süre</span>
                   <span className={`text-lg font-bold mt-1 block ${
-                    isExpired ? 'text-rose-600' : 'text-emerald-600'
+                    currentUser?.role === 'Admin' ? 'text-emerald-600' : (isExpired ? 'text-rose-600' : 'text-emerald-600')
                   }`}>
-                    {isExpired ? '0 Gün' : `${daysRemaining} Gün Kaldı`}
+                    {currentUser?.role === 'Admin' ? 'Sınırsız' : (isExpired ? '0 Gün' : `${daysRemaining} Gün Kaldı`)}
                   </span>
                 </div>
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
                   <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block">Bitiş Tarihi</span>
-                  <span className="text-lg font-bold text-slate-800 mt-1 block font-mono text-sm">{licenseInfo.expiresAt}</span>
+                  <span className="text-lg font-bold text-slate-800 mt-1 block font-mono text-sm">
+                    {currentUser?.role === 'Admin' ? 'Süresiz' : licenseInfo.expiresAt}
+                  </span>
                 </div>
               </div>
 
@@ -390,7 +396,7 @@ export default function SystemSettings({
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-3">Mevcut Veritabanı Boyutu & İstatistikleri</span>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                    <span className="text-xs text-slate-400 block font-medium">Öğrenci</span>
+                    <span className="text-xs text-slate-400 block font-medium">Üye</span>
                     <span className="text-lg font-bold text-slate-800 mt-0.5 block">{stats.studentsCount}</span>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-center">
@@ -426,7 +432,7 @@ export default function SystemSettings({
                     </div>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Sistemde bulunan tüm odalar, öğrenciler, yemek listeleri, taksit ödemeleri ve arıza kayıtları bilgisayarınıza indirilir.
+                    Sistemde bulunan tüm odalar, üyeler, yemek listeleri, taksit ödemeleri ve arıza kayıtları bilgisayarınıza indirilir.
                   </p>
                   <button
                     onClick={onExportBackup}
@@ -822,9 +828,9 @@ export default function SystemSettings({
                   </select>
                 </div>
 
-                {newRole === 'Personel' && (
+                {newRole === 'Personel' ? (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Yurt Hesabı Lisans Süresi</label>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
                     <select
                       value={newUserLicenseMonths}
                       onChange={(e) => setNewUserLicenseMonths(Number(e.target.value))}
@@ -838,6 +844,16 @@ export default function SystemSettings({
                       <option value="36">3 Yıl</option>
                       <option value="60">5 Yıl</option>
                     </select>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
+                    <input
+                      type="text"
+                      disabled
+                      value="Sınırsız / Süresiz"
+                      className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
+                    />
                   </div>
                 )}
 
@@ -993,7 +1009,7 @@ export default function SystemSettings({
                   </div>
                 )}
 
-                {editRole === 'Personel' && (
+                {editRole === 'Personel' ? (
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
                     <input
@@ -1002,6 +1018,16 @@ export default function SystemSettings({
                       value={editUserLicenseExpiresAt}
                       onChange={(e) => setEditUserLicenseExpiresAt(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
+                    <input
+                      type="text"
+                      disabled
+                      value="Sınırsız / Süresiz"
+                      className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
                     />
                   </div>
                 )}

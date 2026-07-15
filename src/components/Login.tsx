@@ -80,7 +80,7 @@ export default function Login({ onLogin, licenseInfo, onActivateLicense }: Login
             <Building2 className="h-10 w-10 animate-pulse" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Polimersoft Yurt Otomasyonu</h1>
+            <h1 className="text-2xl font-bold text-white tracking-tight">Polimersoft Apart Otomasyonu</h1>
             <p className="text-xs text-slate-400">Yönetici & Personel Giriş Paneli</p>
           </div>
         </div>
@@ -235,8 +235,8 @@ export default function Login({ onLogin, licenseInfo, onActivateLicense }: Login
 
         {/* Footer info */}
         <div className="text-center text-xs text-slate-500 space-y-1">
-          <p>© 2026 Hisar Yurdu Otomasyonu.</p>
-          <p className="text-[10px]">Polimersoft Yazılım A.Ş. tarafından lisanslanmıştır.</p>
+          <p>Polimersoft Apart Otomasyonu</p>
+          <p className="text-[10px]">© 2026 Polimersoft. Tüm hakları saklıdır</p>
         </div>
       </div>
     </div>

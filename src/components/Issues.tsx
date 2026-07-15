@@ -82,7 +82,7 @@ export default function Issues({ issues, students, onAddIssue, onUpdateIssueStat
       <div className="flex flex-col md:flex-row md:items-center md:justify-between space-y-4 md:space-y-0">
         <div>
           <h2 className="text-2xl font-sans font-bold text-slate-900 tracking-tight">Arıza Bildirim Ekranı</h2>
-          <p className="text-sm text-slate-500">Öğrencilerden gelen oda arızaları, tesisat, elektrik, internet sorunlarının takibi ve onarım onayları.</p>
+          <p className="text-sm text-slate-500">Üyelerden gelen oda arızaları, tesisat, elektrik, internet sorunlarının takibi ve onarım onayları.</p>
         </div>
         
         <button
@@ -233,14 +233,14 @@ export default function Issues({ issues, students, onAddIssue, onUpdateIssueStat
             {/* Form */}
             <form onSubmit={handleAddIssueSubmit} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Bildiren Öğrenci</label>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Bildiren Üye</label>
                 <select
                   value={selectedStudentId}
                   onChange={(e) => setSelectedStudentId(e.target.value)}
                   required
                   className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="">-- Öğrenci Seçiniz --</option>
+                  <option value="">-- Üye Seçiniz --</option>
                   {students.map((student) => (
                     <option key={student.id} value={student.id}>
                       {student.name} {student.surname} (Oda {student.roomNumber})
@@ -336,7 +336,7 @@ export default function Issues({ issues, students, onAddIssue, onUpdateIssueStat
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Onarım / Tamirat Notu (Öğrenciye İletilir)</label>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Onarım / Tamirat Notu (Üyeye İletilir)</label>
                 <textarea
                   required
                   rows={3}

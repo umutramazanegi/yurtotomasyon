@@ -1,0 +1,15 @@
+# Nixpacks configuration to force Node.js build provider
+[providers]
+providers = ['node']
+
+[phases.setup]
+nixPkgs = ['nodejs_20']
+
+[phases.install]
+cmds = ['npm install']
+
+[phases.build]
+cmds = ['npm run build']
+
+[start]
+cmd = 'npm start'

@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import sql from 'mssql';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 
 const dbConfig = {
   user: 'apart_user',
@@ -321,6 +323,21 @@ async function initDB() {
 async function startServer() {
   const app = express();
   const PORT = 3000;
+
+  // Güvenlik: HTTP header tabanlı koruma
+  app.use(helmet({
+    contentSecurityPolicy: false, // UI testlerinde sorun çıkmaması için
+  }));
+
+  // Güvenlik: Rate limiting
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 dakika
+    max: 1000, // IP başına max 1000 istek
+    message: 'Too many requests from this IP, please try again after 15 minutes',
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+  app.use('/api/', apiLimiter);
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.text({ limit: '50mb' }));

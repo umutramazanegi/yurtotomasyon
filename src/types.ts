@@ -1,5 +1,6 @@
 export interface Student {
   id: string;
+  userId?: string;
   tcNo: string;
   name: string;
   surname: string;
@@ -14,6 +15,7 @@ export interface Student {
 
 export interface StudentLog {
   id: string;
+  userId?: string;
   studentId: string;
   studentName: string;
   timestamp: string;
@@ -23,17 +25,20 @@ export interface StudentLog {
 
 export interface Room {
   id: string;
+  userId?: string;
   roomNumber: string;
   capacity: number;
   currentCount: number;
   block: string;
   floor: number;
   price: number;
+  priceType?: 'Günlük' | 'Aylık' | '6 Aylık';
   status: 'Mevcut' | 'Dolu' | 'Bakımda';
 }
 
 export interface MealMenu {
   id: string;
+  userId?: string;
   date: string;
   dayName: string;
   soup: string;
@@ -45,6 +50,7 @@ export interface MealMenu {
 
 export interface MealLog {
   id: string;
+  userId?: string;
   studentId: string;
   studentName: string;
   timestamp: string;
@@ -53,6 +59,7 @@ export interface MealLog {
 
 export interface Payment {
   id: string;
+  userId?: string;
   studentId: string;
   studentName: string;
   amount: number;
@@ -63,6 +70,7 @@ export interface Payment {
 
 export interface Issue {
   id: string;
+  userId?: string;
   studentId: string;
   studentName: string;
   roomNumber: string;
@@ -89,10 +97,40 @@ export interface AppUser {
   role: 'Admin' | 'Personel';
   createdAt: string;
   licenseExpiresAt?: string;
+  storageQuotaMB?: number; // 0 or undefined = Sınırsız (Unlimited)
+  password?: string;
+}
+
+export interface TableStorageStat {
+  tableName: string;
+  rowCount: number;
+  sizeKB: number;
+  sizeMB: number;
+}
+
+export interface UserStorageStat {
+  userId: string;
+  username: string;
+  fullName: string;
+  role: string;
+  usedKB: number;
+  usedMB: number;
+  quotaMB: number; // 0 means Unlimited
+  percentage: number;
+}
+
+export interface DatabaseStorageOverview {
+  totalSizeMB: number;
+  totalSizeKB: number;
+  unallocatedSpaceMB: number;
+  reservedSpaceMB: number;
+  tables: TableStorageStat[];
+  userStats: UserStorageStat[];
 }
 
 export interface Expense {
   id: string;
+  userId?: string;
   category: 'Elektrik' | 'Su' | 'Doğalgaz' | 'Personel' | 'Temizlik' | 'Yemekhane' | 'Diğer';
   title: string;
   amount: number;

@@ -69,13 +69,13 @@ export const initialStudents: Student[] = [
 ];
 
 export const initialRooms: Room[] = [
-  { id: 'r1', roomNumber: '101', capacity: 4, currentCount: 2, block: 'A', floor: 1, price: 4500, status: 'Mevcut' },
-  { id: 'r2', roomNumber: '102', capacity: 4, currentCount: 1, block: 'A', floor: 1, price: 4500, status: 'Mevcut' },
-  { id: 'r3', roomNumber: '103', capacity: 2, currentCount: 0, block: 'A', floor: 1, price: 6000, status: 'Bakımda' },
-  { id: 'r4', roomNumber: '201', capacity: 2, currentCount: 0, block: 'A', floor: 2, price: 6000, status: 'Mevcut' },
-  { id: 'r5', roomNumber: '204', capacity: 3, currentCount: 1, block: 'A', floor: 2, price: 5000, status: 'Mevcut' },
-  { id: 'r6', roomNumber: '301', capacity: 1, currentCount: 1, block: 'B', floor: 3, price: 8000, status: 'Dolu' },
-  { id: 'r7', roomNumber: '302', capacity: 2, currentCount: 1, block: 'B', floor: 3, price: 6000, status: 'Mevcut' }
+  { id: 'r1', roomNumber: '101', capacity: 4, currentCount: 2, block: 'A', floor: 1, price: 4500, priceType: 'Aylık', status: 'Mevcut' },
+  { id: 'r2', roomNumber: '102', capacity: 4, currentCount: 1, block: 'A', floor: 1, price: 150, priceType: 'Günlük', status: 'Mevcut' },
+  { id: 'r3', roomNumber: '103', capacity: 2, currentCount: 0, block: 'A', floor: 1, price: 24000, priceType: '6 Aylık', status: 'Bakımda' },
+  { id: 'r4', roomNumber: '201', capacity: 2, currentCount: 0, block: 'A', floor: 2, price: 6000, priceType: 'Aylık', status: 'Mevcut' },
+  { id: 'r5', roomNumber: '204', capacity: 3, currentCount: 1, block: 'A', floor: 2, price: 27000, priceType: '6 Aylık', status: 'Mevcut' },
+  { id: 'r6', roomNumber: '301', capacity: 1, currentCount: 1, block: 'B', floor: 3, price: 8000, priceType: 'Aylık', status: 'Dolu' },
+  { id: 'r7', roomNumber: '302', capacity: 2, currentCount: 1, block: 'B', floor: 3, price: 200, priceType: 'Günlük', status: 'Mevcut' }
 ];
 
 export const initialStudentLogs: StudentLog[] = [

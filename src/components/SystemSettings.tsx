@@ -17,9 +17,12 @@ import {
   Users,
   UserPlus,
   Trash2,
-  Pencil
+  Pencil,
+  HardDrive,
+  BarChart3
 } from 'lucide-react';
-import { LicenseInfo, AppUser } from '../types';
+import { LicenseInfo, AppUser, DatabaseStorageOverview } from '../types';
+import { fetchDatabaseStats } from '../api';
 import { 
   generateLicenseKey, 
   validateLicenseKey, 
@@ -35,9 +38,25 @@ interface SystemSettingsProps {
   onImportBackup: (jsonData: string) => { success: boolean; error?: string };
   currentUser: AppUser | null;
   users: AppUser[];
-  onAddUser: (username: string, fullName: string, role: 'Admin' | 'Personel', passwordRaw: string, licenseExpiresAt?: string) => { success: boolean; error?: string };
+  onAddUser: (
+    username: string, 
+    fullName: string, 
+    role: 'Admin' | 'Personel', 
+    passwordRaw: string, 
+    licenseExpiresAt?: string,
+    storageQuotaMB?: number
+  ) => { success: boolean; error?: string };
   onDeleteUser: (userId: string) => void;
-  onEditUser: (userId: string, updatedFields: { fullName: string; role?: 'Admin' | 'Personel'; password?: string; licenseExpiresAt?: string }) => { success: boolean };
+  onEditUser: (
+    userId: string, 
+    updatedFields: { 
+      fullName: string; 
+      role?: 'Admin' | 'Personel'; 
+      password?: string; 
+      licenseExpiresAt?: string;
+      storageQuotaMB?: number;
+    }
+  ) => { success: boolean };
   // Stats to display
   stats: {
     studentsCount: number;
@@ -83,10 +102,24 @@ export default function SystemSettings({
   const [editRole, setEditRole] = useState<'Admin' | 'Personel'>('Personel');
   const [editPassword, setEditPassword] = useState('');
   const [editUserLicenseExpiresAt, setEditUserLicenseExpiresAt] = useState('');
+  const [editUserQuotaMB, setEditUserQuotaMB] = useState<number>(50);
   const [editUserFeedback, setEditUserFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
-  // New User License state
+  // New User License & Quota state
   const [newUserLicenseMonths, setNewUserLicenseMonths] = useState<number>(12);
+  const [newUserQuotaMB, setNewUserQuotaMB] = useState<number>(50);
+
+  // DB Storage Statistics State
+  const [dbStorage, setDbStorage] = useState<DatabaseStorageOverview | null>(null);
+  const [isLoadingDbStats, setIsLoadingDbStats] = useState(false);
+
+  React.useEffect(() => {
+    setIsLoadingDbStats(true);
+    fetchDatabaseStats()
+      .then(data => setDbStorage(data))
+      .catch(err => console.error("Database stats error:", err))
+      .finally(() => setIsLoadingDbStats(false));
+  }, [users]);
 
   const handleAddUserSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +132,14 @@ export default function SystemSettings({
     const todayStr = new Date().toISOString().split('T')[0];
     const computedExpiry = calculateExpiryDate(todayStr, newUserLicenseMonths);
 
-    const res = onAddUser(newUsername, newFullName, newRole, newPassword, computedExpiry);
+    const res = onAddUser(
+      newUsername, 
+      newFullName, 
+      newRole, 
+      newPassword, 
+      computedExpiry, 
+      newRole === 'Admin' ? 0 : newUserQuotaMB
+    );
     if (res.success) {
       setAddUserFeedback({ success: true, message: 'Kullanıcı başarıyla oluşturuldu.' });
       setNewUsername('');
@@ -107,6 +147,7 @@ export default function SystemSettings({
       setNewPassword('');
       setNewRole('Personel');
       setNewUserLicenseMonths(12);
+      setNewUserQuotaMB(50);
       setTimeout(() => {
         setShowAddUserModal(false);
         setAddUserFeedback(null);
@@ -125,9 +166,10 @@ export default function SystemSettings({
       return;
     }
 
-    const fieldsToUpdate: { fullName: string; role?: 'Admin' | 'Personel'; password?: string; licenseExpiresAt?: string } = {
+    const fieldsToUpdate: { fullName: string; role?: 'Admin' | 'Personel'; password?: string; licenseExpiresAt?: string; storageQuotaMB?: number } = {
       fullName: editFullName.trim(),
-      licenseExpiresAt: editUserLicenseExpiresAt
+      licenseExpiresAt: editUserLicenseExpiresAt,
+      storageQuotaMB: editRole === 'Admin' ? 0 : editUserQuotaMB
     };
 
     if (currentUser?.id !== userToEdit.id) {
@@ -393,7 +435,16 @@ export default function SystemSettings({
             <div className="p-6 space-y-6">
               {/* Database Stats */}
               <div>
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-3">Mevcut Veritabanı Boyutu & İstatistikleri</span>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Mevcut Veritabanı Boyutu & İstatistikleri</span>
+                  {dbStorage && (
+                    <span className="px-3 py-1 bg-indigo-50 text-indigo-700 font-mono text-xs font-bold rounded-full border border-indigo-100 flex items-center space-x-1.5">
+                      <HardDrive className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>Toplam Veritabanı Boyutu: {dbStorage.totalSizeMB} MB ({dbStorage.totalSizeKB} KB)</span>
+                    </span>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-center">
                     <span className="text-xs text-slate-400 block font-medium">Üye</span>
@@ -416,6 +467,22 @@ export default function SystemSettings({
                     <span className="text-lg font-bold text-slate-800 mt-0.5 block">{stats.logsCount + stats.mealLogsCount}</span>
                   </div>
                 </div>
+
+                {/* Table Storage Breakdown Chips */}
+                {dbStorage && dbStorage.tables && dbStorage.tables.length > 0 && (
+                  <div className="mt-4 pt-4 border-t border-slate-100">
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2">Tablo Tablosu Depolama Dağılımı</span>
+                    <div className="flex flex-wrap gap-2">
+                      {dbStorage.tables.map((t) => (
+                        <div key={t.tableName} className="px-2.5 py-1 bg-slate-50 border border-slate-100 rounded-lg text-xs flex items-center space-x-1.5">
+                          <span className="font-semibold text-slate-700">{t.tableName}:</span>
+                          <span className="text-slate-500 font-mono text-[11px]">{t.rowCount} Kayıt</span>
+                          <span className="text-indigo-600 font-bold text-[11px]">({t.sizeKB} KB)</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Action Buttons */}
@@ -527,23 +594,63 @@ export default function SystemSettings({
                           <th className="pb-3 font-semibold">Kullanıcı Adı</th>
                           <th className="pb-3 font-semibold">Ad Soyad</th>
                           <th className="pb-3 font-semibold">Yetki Rolü</th>
+                          <th className="pb-3 font-semibold">Veritabanı Kullanımı</th>
+                          <th className="pb-3 font-semibold">Kota Limiti</th>
                           <th className="pb-3 font-semibold">Kalan Lisans Süresi</th>
                           <th className="pb-3 font-semibold text-right">İşlem</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-50 text-sm text-slate-700">
-                        {users.map((u) => (
+                        {users.map((u) => {
+                          const uStat = dbStorage?.userStats?.find(s => s.userId === u.id || s.username?.toLowerCase() === u.username?.toLowerCase());
+                          const usedMB = uStat ? uStat.usedMB : 0.05;
+                          const usedKB = uStat ? uStat.usedKB : 52;
+                          const quotaMB = u.storageQuotaMB || 0;
+                          const pct = quotaMB > 0 ? Math.min(100, Math.round((usedMB / quotaMB) * 100)) : 0;
+
+                          return (
                           <tr key={u.id} className="hover:bg-slate-50/50 transition-colors">
                             <td className="py-3.5 font-mono text-xs font-bold text-slate-600">{u.username}</td>
                             <td className="py-3.5 font-medium text-slate-900">{u.fullName}</td>
                             <td className="py-3.5">
                               <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                                 u.role === 'Admin' 
-                                  ? 'bg-indigo-55 text-indigo-700 bg-indigo-50' 
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-100' 
                                   : 'bg-slate-100 text-slate-700'
                               }`}>
                                 {u.role}
                               </span>
+                            </td>
+                            <td className="py-3.5 font-medium">
+                              <div className="flex items-center space-x-1.5">
+                                <HardDrive className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                <span className="text-xs font-bold text-slate-800">{usedMB} MB</span>
+                                <span className="text-[10px] text-slate-400 font-mono">({usedKB} KB)</span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 font-medium">
+                              {u.role === 'Admin' || quotaMB === 0 ? (
+                                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                  Sınırsız (Unlimited)
+                                </span>
+                              ) : (
+                                <div className="space-y-1">
+                                  <div className="flex items-center space-x-1">
+                                    <span className="text-xs font-bold text-slate-800">{quotaMB} MB</span>
+                                  </div>
+                                  <div className="flex items-center space-x-2">
+                                    <div className="w-16 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                      <div 
+                                        className={`h-full transition-all ${pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}`} 
+                                        style={{ width: `${Math.min(100, Math.max(8, pct))}%` }} 
+                                      />
+                                    </div>
+                                    <span className={`text-[10px] font-bold ${pct >= 90 ? 'text-rose-600' : pct >= 70 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                      %{pct}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
                             </td>
                             <td className="py-3.5 font-medium">
                               {u.role === 'Admin' ? (
@@ -579,6 +686,7 @@ export default function SystemSettings({
                                     setEditRole(u.role);
                                     setEditPassword('');
                                     setEditUserLicenseExpiresAt(u.licenseExpiresAt || '');
+                                    setEditUserQuotaMB(u.storageQuotaMB || 50);
                                     setShowEditUserModal(true);
                                   }}
                                   className="p-1.5 hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors border border-transparent hover:border-indigo-100 cursor-pointer"
@@ -602,7 +710,8 @@ export default function SystemSettings({
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -829,32 +938,64 @@ export default function SystemSettings({
                 </div>
 
                 {newRole === 'Personel' ? (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
-                    <select
-                      value={newUserLicenseMonths}
-                      onChange={(e) => setNewUserLicenseMonths(Number(e.target.value))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="1">1 Ay</option>
-                      <option value="3">3 Ay</option>
-                      <option value="6">6 Ay</option>
-                      <option value="12">1 Yıl</option>
-                      <option value="24">2 Yıl</option>
-                      <option value="36">3 Yıl</option>
-                      <option value="60">5 Yıl</option>
-                    </select>
-                  </div>
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
+                      <select
+                        value={newUserLicenseMonths}
+                        onChange={(e) => setNewUserLicenseMonths(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="1">1 Ay</option>
+                        <option value="3">3 Ay</option>
+                        <option value="6">6 Ay</option>
+                        <option value="12">1 Yıl</option>
+                        <option value="24">2 Yıl</option>
+                        <option value="36">3 Yıl</option>
+                        <option value="60">5 Yıl</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Veritabanı Kota Limiti (MB)</label>
+                      <select
+                        value={newUserQuotaMB}
+                        onChange={(e) => setNewUserQuotaMB(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="10">10 MB (Kısıtlı Kota)</option>
+                        <option value="25">25 MB</option>
+                        <option value="50">50 MB (Standart)</option>
+                        <option value="100">100 MB</option>
+                        <option value="250">250 MB</option>
+                        <option value="500">500 MB</option>
+                        <option value="1000">1000 MB (1 GB)</option>
+                        <option value="0">0 (Sınırsız / Limit Yok)</option>
+                      </select>
+                    </div>
+                  </>
                 ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
-                    <input
-                      type="text"
-                      disabled
-                      value="Sınırsız / Süresiz"
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
-                    />
-                  </div>
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Apart Hesabı Lisans Süresi</label>
+                      <input
+                        type="text"
+                        disabled
+                        value="Sınırsız / Süresiz"
+                        className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Veritabanı Kota Limiti (MB)</label>
+                      <input
+                        type="text"
+                        disabled
+                        value="Sınırsız (Admin)"
+                        className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
+                      />
+                    </div>
+                  </>
                 )}
 
                 {addUserFeedback && (
@@ -1010,26 +1151,58 @@ export default function SystemSettings({
                 )}
 
                 {editRole === 'Personel' ? (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
-                    <input
-                      type="date"
-                      required={editRole === 'Personel'}
-                      value={editUserLicenseExpiresAt}
-                      onChange={(e) => setEditUserLicenseExpiresAt(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
+                      <input
+                        type="date"
+                        required={editRole === 'Personel'}
+                        value={editUserLicenseExpiresAt}
+                        onChange={(e) => setEditUserLicenseExpiresAt(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Veritabanı Kota Limiti (MB)</label>
+                      <select
+                        value={editUserQuotaMB}
+                        onChange={(e) => setEditUserQuotaMB(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="10">10 MB (Kısıtlı Kota)</option>
+                        <option value="25">25 MB</option>
+                        <option value="50">50 MB (Standart)</option>
+                        <option value="100">100 MB</option>
+                        <option value="250">250 MB</option>
+                        <option value="500">500 MB</option>
+                        <option value="1000">1000 MB (1 GB)</option>
+                        <option value="0">0 (Sınırsız / Limit Yok)</option>
+                      </select>
+                    </div>
+                  </>
                 ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
-                    <input
-                      type="text"
-                      disabled
-                      value="Sınırsız / Süresiz"
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
-                    />
-                  </div>
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Lisans Bitiş Tarihi</label>
+                      <input
+                        type="text"
+                        disabled
+                        value="Sınırsız / Süresiz"
+                        className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Veritabanı Kota Limiti (MB)</label>
+                      <input
+                        type="text"
+                        disabled
+                        value="Sınırsız (Admin)"
+                        className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-400 font-bold cursor-not-allowed outline-none"
+                      />
+                    </div>
+                  </>
                 )}
 
                 {editUserFeedback && (

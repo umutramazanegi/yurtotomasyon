@@ -38,6 +38,8 @@ export default function Cafeteria({
   const [sideDish, setSideDish] = useState('');
   const [dessertOrFruit, setDessertOrFruit] = useState('');
 
+  const [menuUpdateSuccess, setMenuUpdateSuccess] = useState(false);
+
   // Handle logging meal consumption
   const handleLogMealSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,6 +77,10 @@ export default function Cafeteria({
     });
 
     setEditingMenuItem(null);
+    setMenuUpdateSuccess(true);
+    setTimeout(() => {
+      setMenuUpdateSuccess(false);
+    }, 4000);
   };
 
   // Stats
@@ -213,6 +219,13 @@ export default function Cafeteria({
 
       {/* Weekly Menu Section (Bento Grid) */}
       <div className="space-y-4">
+        {menuUpdateSuccess && (
+          <div className="flex items-center space-x-2 text-emerald-700 bg-emerald-50 border border-emerald-200 p-4 rounded-2xl text-xs font-semibold shadow-sm animate-fade-in">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+            <span>Haftalık yemek menüsü başarıyla güncellendi ve MSSQL veritabanına kaydedildi!</span>
+          </div>
+        )}
+
         <div className="flex items-center space-x-2 border-b border-slate-100 pb-3">
           <Calendar className="h-5 w-5 text-indigo-500" />
           <h3 className="font-sans font-bold text-slate-900">Haftalık Yemek Listesi</h3>

@@ -74,12 +74,17 @@ export default function Overview({
 
   // Dynamic calculations
   const totalStudents = students.filter(s => s.status === 'Aktif').length;
-  const occupiedRoomsCount = rooms.filter(r => r.currentCount > 0).length;
+  
+  const getRoomOccupantsCount = (roomNo: string) => {
+    return students.filter(s => s.roomNumber === roomNo && s.status === 'Aktif').length;
+  };
+
+  const occupiedRoomsCount = rooms.filter(r => getRoomOccupantsCount(r.roomNumber) > 0 || (r.currentCount && r.currentCount > 0)).length;
   const totalRoomsCount = rooms.length;
   
   // Total rooms capacity vs current filled capacity
   const totalCapacity = rooms.reduce((acc, curr) => acc + curr.capacity, 0);
-  const totalFilled = rooms.reduce((acc, curr) => acc + curr.currentCount, 0);
+  const totalFilled = rooms.reduce((acc, curr) => acc + Math.max(curr.currentCount || 0, getRoomOccupantsCount(curr.roomNumber)), 0);
 
   // Payments calculations
   const completedPayments = payments.filter(p => p.status === 'Ödendi');
@@ -331,15 +336,31 @@ export default function Overview({
           </form>
 
           <div className="border-t border-slate-100 pt-4 space-y-3">
-            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Hızlı Erişim Menüsü</h4>
-            <div className="grid grid-cols-2 gap-2">
+            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Hızlı İşlemler</h4>
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
               <button onClick={() => setActiveTab('students')} className="text-left px-3 py-2 bg-slate-50 hover:bg-indigo-50/50 rounded-xl transition-colors border border-slate-100 group">
-                <span className="text-xs font-semibold text-slate-700 block group-hover:text-indigo-600">Üye Kaydı</span>
-                <span className="text-[10px] text-slate-400">Yeni üye ekle</span>
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-indigo-600">Öğrenci Kaydı</span>
+                <span className="text-[10px] text-slate-400">Yeni öğrenci</span>
               </button>
-              <button onClick={() => setActiveTab('issues')} className="text-left px-3 py-2 bg-slate-50 hover:bg-indigo-50/50 rounded-xl transition-colors border border-slate-100 group">
-                <span className="text-xs font-semibold text-slate-700 block group-hover:text-indigo-600">Arıza Bildir</span>
-                <span className="text-[10px] text-slate-400">Yeni arıza kaydı aç</span>
+              <button onClick={() => setActiveTab('payments')} className="text-left px-3 py-2 bg-slate-50 hover:bg-emerald-50/50 rounded-xl transition-colors border border-slate-100 group">
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-emerald-600">Ödeme Tahsilatı</span>
+                <span className="text-[10px] text-slate-400">Yeni ödeme al</span>
+              </button>
+              <button onClick={() => setActiveTab('rooms')} className="text-left px-3 py-2 bg-slate-50 hover:bg-amber-50/50 rounded-xl transition-colors border border-slate-100 group">
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-amber-600">Oda İşlemleri</span>
+                <span className="text-[10px] text-slate-400">Oda durumu</span>
+              </button>
+              <button onClick={() => setActiveTab('cafeteria')} className="text-left px-3 py-2 bg-slate-50 hover:bg-rose-50/50 rounded-xl transition-colors border border-slate-100 group">
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-rose-600">Yemek İşlemleri</span>
+                <span className="text-[10px] text-slate-400">Menü ve Yoklama</span>
+              </button>
+              <button onClick={() => setActiveTab('payments')} className="text-left px-3 py-2 bg-slate-50 hover:bg-red-50/50 rounded-xl transition-colors border border-slate-100 group">
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-red-600">Gider Kaydı</span>
+                <span className="text-[10px] text-slate-400">Yeni gider ekle</span>
+              </button>
+              <button onClick={() => setActiveTab('issues')} className="text-left px-3 py-2 bg-slate-50 hover:bg-blue-50/50 rounded-xl transition-colors border border-slate-100 group">
+                <span className="text-xs font-semibold text-slate-700 block group-hover:text-blue-600">Arıza Bildir</span>
+                <span className="text-[10px] text-slate-400">Yeni arıza aç</span>
               </button>
             </div>
           </div>

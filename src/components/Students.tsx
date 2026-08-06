@@ -387,11 +387,14 @@ export default function Students({
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="">Oda Seçiniz</option>
-                    {rooms.map(r => (
-                      <option key={r.id} value={r.roomNumber} disabled={r.currentCount >= r.capacity && r.roomNumber !== editingStudent?.roomNumber}>
-                        {r.block} Blok Oda {r.roomNumber} ({r.currentCount}/{r.capacity} Kişi) {r.status === 'Bakımda' ? '- Bakımda' : ''}
-                      </option>
-                    ))}
+                    {rooms.map(r => {
+                      const actualCount = Math.max(r.currentCount || 0, students.filter(s => s.roomNumber === r.roomNumber && s.status === 'Aktif').length);
+                      return (
+                        <option key={r.id} value={r.roomNumber} disabled={actualCount >= r.capacity && r.roomNumber !== editingStudent?.roomNumber}>
+                          {r.block} Blok Oda {r.roomNumber} ({actualCount}/{r.capacity} Kişi) {r.status === 'Bakımda' ? '- Bakımda' : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>

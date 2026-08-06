@@ -59,94 +59,79 @@ export default function App() {
   });
 
   // Load from LocalStorage or fallback to initial data
-  const [students, setStudents] = useState<Student[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_students`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_students');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialStudents;
-  });
+  const [students, setStudents] = useState<Student[]>([]);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [logs, setLogs] = useState<StudentLog[]>([]);
+  const [menu, setMenu] = useState<MealMenu[]>([]);
+  const [mealLogs, setMealLogs] = useState<MealLog[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  
+  const [users, setUsers] = useState<AppUser[]>([]);
 
-  const [rooms, setRooms] = useState<Room[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_rooms`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) {
-        return initialRooms.map(r => ({ ...r, currentCount: 0, status: r.status === 'Dolu' ? 'Mevcut' : r.status }));
-      }
-    }
-    const savedGlobal = localStorage.getItem('yurt_rooms');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialRooms;
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
+    const saved = localStorage.getItem('yurt_current_user');
+    return saved ? JSON.parse(saved) : null;
   });
+  
+  // Load user-specific data from backend
+  const loadUserData = (userId?: string) => {
+    import('./api').then(api => {
+      api.fetchAllData(userId).then(data => {
+        const fetchedStudents = Array.isArray(data.students) ? data.students : [];
+        const rawRooms = Array.isArray(data.rooms) ? data.rooms : [];
+        const fetchedRooms = rawRooms.map((room: Room) => {
+          const occupantCount = fetchedStudents.filter((s: Student) => s.roomNumber === room.roomNumber && s.status === 'Aktif').length;
+          return {
+            ...room,
+            currentCount: Math.max(room.currentCount || 0, occupantCount)
+          };
+        });
+        setStudents(fetchedStudents);
+        setRooms(fetchedRooms);
+        setLogs(Array.isArray(data.studentLogs) ? data.studentLogs : []);
+        if (Array.isArray(data.mealMenu) && data.mealMenu.length > 0) {
+          setMenu(data.mealMenu);
+        } else {
+          setMenu(initialMealMenu);
+        }
+        setMealLogs(Array.isArray(data.mealLogs) ? data.mealLogs : []);
+        setPayments(Array.isArray(data.payments) ? data.payments : []);
+        setIssues(Array.isArray(data.issues) ? data.issues : []);
+        setExpenses(Array.isArray(data.expenses) ? data.expenses : []);
+        if (Array.isArray(data.users)) {
+          setUsers(data.users);
+          setPasswords(prev => {
+            const next = { ...prev };
+            data.users.forEach((u: any) => {
+              const key = u.username.toLowerCase();
+              if (u.password) {
+                next[key] = u.password;
+              } else if (!next[key]) {
+                next[key] = key === 'admin' ? 'admin' : '123';
+              }
+            });
+            return next;
+          });
+        } else {
+          const defaultUsers: AppUser[] = [
+            { id: 'u1', username: 'admin', fullName: 'Sistem Yöneticisi', role: 'Admin', createdAt: '2026-07-01', storageQuotaMB: 0 },
+            { id: 'personel', username: 'personel', fullName: 'Resepsiyon Personeli', role: 'Personel', createdAt: '2026-07-01', storageQuotaMB: 50, licenseExpiresAt: '2027-07-14' },
+            { id: 'baa', username: 'baa', fullName: 'BAA Yurt Yöneticisi', role: 'Personel', createdAt: '2026-07-01', storageQuotaMB: 50, licenseExpiresAt: '2027-07-14' }
+          ];
+          setUsers(defaultUsers);
+        }
+        if (data.settings && typeof data.settings === 'object' && !('error' in data.settings) && data.settings.dormitoryName) {
+          setDormitoryName(data.settings.dormitoryName);
+        }
+      }).catch(err => console.error(err));
+    });
+  };
 
-  const [logs, setLogs] = useState<StudentLog[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_logs`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_logs');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialStudentLogs;
-  });
-
-  const [menu, setMenu] = useState<MealMenu[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_menu`);
-      if (saved) return JSON.parse(saved);
-    }
-    const savedGlobal = localStorage.getItem('yurt_menu');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialMealMenu;
-  });
-
-  const [mealLogs, setMealLogs] = useState<MealLog[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_meal_logs`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_meal_logs');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialMealLogs;
-  });
-
-  const [payments, setPayments] = useState<Payment[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_payments`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_payments');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialPayments;
-  });
-
-  const [issues, setIssues] = useState<Issue[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_issues`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_issues');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialIssues;
-  });
-
-  const [expenses, setExpenses] = useState<Expense[]>(() => {
-    const ctx = getActiveUserContext();
-    if (ctx.loggedIn) {
-      const saved = localStorage.getItem(`${ctx.prefix}_expenses`);
-      if (saved) return JSON.parse(saved);
-      if (ctx.isNewUser) return [];
-    }
-    const savedGlobal = localStorage.getItem('yurt_expenses');
-    return savedGlobal ? JSON.parse(savedGlobal) : initialExpenses;
-  });
+  useEffect(() => {
+    loadUserData(currentUser?.id);
+  }, [currentUser?.id]);
 
   const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => {
     const saved = localStorage.getItem('yurt_license');
@@ -172,34 +157,10 @@ export default function App() {
     };
   });
 
+  const [usedLicenses, setUsedLicenses] = useState<string[]>([]);
+
   // User Management States
-  const [users, setUsers] = useState<AppUser[]>(() => {
-    const saved = localStorage.getItem('yurt_users');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // Fallback
-      }
-    }
-    return [
-      {
-        id: 'user-admin',
-        username: 'admin',
-        fullName: 'Sistem Yöneticisi',
-        role: 'Admin',
-        createdAt: '2026-07-14'
-      },
-      {
-        id: 'user-personel',
-        username: 'personel',
-        fullName: 'Apart Personeli',
-        role: 'Personel',
-        createdAt: '2026-07-14',
-        licenseExpiresAt: '2027-07-14'
-      }
-    ];
-  });
+
 
   const [passwords, setPasswords] = useState<Record<string, string>>(() => {
     const saved = localStorage.getItem('yurt_user_passwords');
@@ -212,200 +173,10 @@ export default function App() {
     }
     return {
       'admin': 'admin',
-      'personel': '123'
+      'personel': '123',
+      'baa': '123'
     };
   });
-
-  const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
-    const saved = localStorage.getItem('yurt_current_user');
-    return saved ? JSON.parse(saved) : null;
-  });
-
-  // Used licenses tracking to prevent multi-use of same license
-  const [usedLicenses, setUsedLicenses] = useState<string[]>(() => {
-    const saved = localStorage.getItem('yurt_used_licenses');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
-    }
-    return [];
-  });
-
-  // Save to LocalStorage whenever states change
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_students`, JSON.stringify(students));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_students', JSON.stringify(students));
-    }
-  }, [students, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_rooms`, JSON.stringify(rooms));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_rooms', JSON.stringify(rooms));
-    }
-  }, [rooms, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_logs`, JSON.stringify(logs));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_logs', JSON.stringify(logs));
-    }
-  }, [logs, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_menu`, JSON.stringify(menu));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_menu', JSON.stringify(menu));
-    }
-  }, [menu, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_meal_logs`, JSON.stringify(mealLogs));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_meal_logs', JSON.stringify(mealLogs));
-    }
-  }, [mealLogs, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_payments`, JSON.stringify(payments));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_payments', JSON.stringify(payments));
-    }
-  }, [payments, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_issues`, JSON.stringify(issues));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_issues', JSON.stringify(issues));
-    }
-  }, [issues, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_expenses`, JSON.stringify(expenses));
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_expenses', JSON.stringify(expenses));
-    }
-  }, [expenses, currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem('yurt_license', JSON.stringify(licenseInfo));
-  }, [licenseInfo]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const username = currentUser.username.toLowerCase();
-    const prefix = `yurt_user_${username}`;
-    localStorage.setItem(`${prefix}_name`, dormitoryName);
-    if (username === 'admin' || username === 'personel') {
-      localStorage.setItem('yurt_name', dormitoryName);
-    }
-  }, [dormitoryName, currentUser]);
-
-  // Load user-specific data on login/logout or current user change
-  useEffect(() => {
-    const username = currentUser ? currentUser.username.toLowerCase() : '';
-    const loggedIn = !!currentUser;
-    const isNewUser = loggedIn && username !== 'admin' && username !== 'personel';
-    const prefix = loggedIn ? `yurt_user_${username}` : '';
-
-    if (loggedIn) {
-      const savedName = localStorage.getItem(`${prefix}_name`) || localStorage.getItem('yurt_name') || 'Polimersoft Apartı';
-      setDormitoryName(savedName);
-
-      const savedStudents = localStorage.getItem(`${prefix}_students`);
-      setStudents(savedStudents ? JSON.parse(savedStudents) : (isNewUser ? [] : initialStudents));
-
-      const savedRooms = localStorage.getItem(`${prefix}_rooms`);
-      if (savedRooms) {
-        setRooms(JSON.parse(savedRooms));
-      } else {
-        setRooms(isNewUser ? initialRooms.map(r => ({ ...r, currentCount: 0, status: r.status === 'Dolu' ? 'Mevcut' : r.status })) : initialRooms);
-      }
-
-      const savedLogs = localStorage.getItem(`${prefix}_logs`);
-      setLogs(savedLogs ? JSON.parse(savedLogs) : (isNewUser ? [] : initialStudentLogs));
-
-      const savedMenu = localStorage.getItem(`${prefix}_menu`);
-      setMenu(savedMenu ? JSON.parse(savedMenu) : initialMealMenu);
-
-      const savedMealLogs = localStorage.getItem(`${prefix}_meal_logs`);
-      setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : (isNewUser ? [] : initialMealLogs));
-
-      const savedPayments = localStorage.getItem(`${prefix}_payments`);
-      setPayments(savedPayments ? JSON.parse(savedPayments) : (isNewUser ? [] : initialPayments));
-
-      const savedIssues = localStorage.getItem(`${prefix}_issues`);
-      setIssues(savedIssues ? JSON.parse(savedIssues) : (isNewUser ? [] : initialIssues));
-
-      const savedExpenses = localStorage.getItem(`${prefix}_expenses`);
-      setExpenses(savedExpenses ? JSON.parse(savedExpenses) : (isNewUser ? [] : initialExpenses));
-    } else {
-      // Not logged in (or logging out)
-      setDormitoryName(localStorage.getItem('yurt_name') || 'Polimersoft Apartı');
-      const savedStudents = localStorage.getItem('yurt_students');
-      setStudents(savedStudents ? JSON.parse(savedStudents) : initialStudents);
-      const savedRooms = localStorage.getItem('yurt_rooms');
-      setRooms(savedRooms ? JSON.parse(savedRooms) : initialRooms);
-      const savedLogs = localStorage.getItem('yurt_logs');
-      setLogs(savedLogs ? JSON.parse(savedLogs) : initialStudentLogs);
-      const savedMenu = localStorage.getItem('yurt_menu');
-      setMenu(savedMenu ? JSON.parse(savedMenu) : initialMealMenu);
-      const savedMealLogs = localStorage.getItem('yurt_meal_logs');
-      setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : initialMealLogs);
-      const savedPayments = localStorage.getItem('yurt_payments');
-      setPayments(savedPayments ? JSON.parse(savedPayments) : initialPayments);
-      const savedIssues = localStorage.getItem('yurt_issues');
-      setIssues(savedIssues ? JSON.parse(savedIssues) : initialIssues);
-      const savedExpenses = localStorage.getItem('yurt_expenses');
-      setExpenses(savedExpenses ? JSON.parse(savedExpenses) : initialExpenses);
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem('yurt_users', JSON.stringify(users));
-  }, [users]);
-
-  useEffect(() => {
-    localStorage.setItem('yurt_user_passwords', JSON.stringify(passwords));
-  }, [passwords]);
-
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('yurt_current_user', JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem('yurt_current_user');
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem('yurt_used_licenses', JSON.stringify(usedLicenses));
-  }, [usedLicenses]);
 
   // User Management Handlers
   const handleLogin = (username: string, pass: string) => {
@@ -413,7 +184,8 @@ export default function App() {
     if (!user) {
       return { success: false, error: 'Kullanıcı bulunamadı.' };
     }
-    const correctPassword = passwords[user.username.toLowerCase()];
+    const userKey = user.username.toLowerCase();
+    const correctPassword = passwords[userKey] || (user as any).password || (userKey === 'admin' ? 'admin' : '123');
     if (correctPassword !== pass) {
       return { success: false, error: 'Hatalı şifre.' };
     }
@@ -431,7 +203,14 @@ export default function App() {
     setActiveTab('overview');
   };
 
-  const handleAddUser = (username: string, fullName: string, role: 'Admin' | 'Personel', passwordRaw: string, licenseExpiresAt?: string) => {
+  const handleAddUser = (
+    username: string, 
+    fullName: string, 
+    role: 'Admin' | 'Personel', 
+    passwordRaw: string, 
+    licenseExpiresAt?: string,
+    storageQuotaMB?: number
+  ) => {
     const cleanUsername = username.trim().toLowerCase().replace(/\s+/g, '');
     const exists = users.some(u => u.username.toLowerCase() === cleanUsername);
     if (exists) {
@@ -444,9 +223,12 @@ export default function App() {
       fullName: fullName.trim(),
       role,
       createdAt: new Date().toISOString().split('T')[0],
-      licenseExpiresAt: role === 'Admin' ? undefined : (licenseExpiresAt || '2027-07-14')
+      licenseExpiresAt: role === 'Admin' ? undefined : (licenseExpiresAt || '2027-07-14'),
+      storageQuotaMB: role === 'Admin' ? 0 : (storageQuotaMB !== undefined ? storageQuotaMB : 50),
+      password: passwordRaw
     };
 
+    import("./api").then(api => api.createItem("users", newUser));
     setUsers(prev => [...prev, newUser]);
     setPasswords(prev => ({
       ...prev,
@@ -460,6 +242,7 @@ export default function App() {
     const userToDelete = users.find(u => u.id === userId);
     if (!userToDelete) return;
 
+    import("./api").then(api => api.deleteItem("users", userId));
     setUsers(prev => prev.filter(u => u.id !== userId));
     setPasswords(prev => {
       const copy = { ...prev };
@@ -468,39 +251,63 @@ export default function App() {
     });
   };
 
-  const handleEditUser = (userId: string, updatedFields: { fullName: string; role?: 'Admin' | 'Personel'; password?: string; licenseExpiresAt?: string }) => {
+  const handleEditUser = (
+    userId: string, 
+    updatedFields: { 
+      fullName: string; 
+      role?: 'Admin' | 'Personel'; 
+      password?: string; 
+      licenseExpiresAt?: string;
+      storageQuotaMB?: number;
+    }
+  ) => {
+    const targetUser = users.find(u => u.id === userId);
+    const usernameKey = targetUser ? targetUser.username.toLowerCase() : '';
+
+    let updatedUserObject: AppUser | null = null;
     setUsers(prev => prev.map(u => {
       if (u.id === userId) {
         const newRole = updatedFields.role !== undefined ? updatedFields.role : u.role;
-        return {
+        const newQuota = updatedFields.storageQuotaMB !== undefined ? updatedFields.storageQuotaMB : u.storageQuotaMB;
+        const newPassword = updatedFields.password ? updatedFields.password : u.password;
+        const updated: AppUser = {
           ...u,
           fullName: updatedFields.fullName,
           role: newRole,
-          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : u.licenseExpiresAt)
+          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : u.licenseExpiresAt),
+          storageQuotaMB: newRole === 'Admin' ? 0 : newQuota,
+          ...(newPassword ? { password: newPassword } : {})
         };
+        updatedUserObject = updated;
+        return updated;
       }
       return u;
     }));
 
-    if (updatedFields.password) {
-      const user = users.find(u => u.id === userId);
-      if (user) {
-        setPasswords(prev => ({
-          ...prev,
-          [user.username.toLowerCase()]: updatedFields.password!
-        }));
-      }
+    if (updatedFields.password && usernameKey) {
+      setPasswords(prev => ({
+        ...prev,
+        [usernameKey]: updatedFields.password!
+      }));
+    }
+
+    if (updatedUserObject) {
+      import("./api").then(api => api.updateItem("users", userId, updatedUserObject));
     }
 
     if (currentUser && currentUser.id === userId) {
       setCurrentUser(prev => {
         if (!prev) return null;
         const newRole = updatedFields.role !== undefined ? updatedFields.role : prev.role;
+        const newQuota = updatedFields.storageQuotaMB !== undefined ? updatedFields.storageQuotaMB : prev.storageQuotaMB;
+        const newPassword = updatedFields.password ? updatedFields.password : prev.password;
         return {
           ...prev,
           fullName: updatedFields.fullName,
           role: newRole,
-          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : prev.licenseExpiresAt)
+          licenseExpiresAt: newRole === 'Admin' ? undefined : (updatedFields.licenseExpiresAt !== undefined ? updatedFields.licenseExpiresAt : prev.licenseExpiresAt),
+          storageQuotaMB: newRole === 'Admin' ? 0 : newQuota,
+          ...(newPassword ? { password: newPassword } : {})
         };
       });
     }
@@ -616,15 +423,19 @@ export default function App() {
     const newId = 's_' + Date.now();
     const newStudent: Student = {
       ...newStudentData,
-      id: newId
+      id: newId,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("students", newStudent, currentUser?.id));
     setStudents(prev => [...prev, newStudent]);
 
     // Increment Room currentCount
     setRooms(prevRooms => prevRooms.map(room => {
       if (room.roomNumber === newStudent.roomNumber) {
-        return { ...room, currentCount: room.currentCount + 1 };
+        const updatedRoom = { ...room, currentCount: room.currentCount + 1, userId: room.userId || currentUser?.id };
+        import("./api").then(api => api.updateItem("rooms", room.id, updatedRoom));
+        return updatedRoom;
       }
       return room;
     }));
@@ -634,18 +445,24 @@ export default function App() {
   const handleEditStudent = (updatedStudent: Student) => {
     // Find previous student to see if room number changed
     const prevStudent = students.find(s => s.id === updatedStudent.id);
+    const updatedWithUser = { ...updatedStudent, userId: updatedStudent.userId || currentUser?.id };
     
-    setStudents(prev => prev.map(s => s.id === updatedStudent.id ? updatedStudent : s));
+    import("./api").then(api => api.updateItem("students", updatedStudent.id, updatedWithUser));
+    setStudents(prev => prev.map(s => s.id === updatedStudent.id ? updatedWithUser : s));
 
     if (prevStudent && prevStudent.roomNumber !== updatedStudent.roomNumber) {
       setRooms(prevRooms => prevRooms.map(room => {
         // Decrement old room
         if (room.roomNumber === prevStudent.roomNumber) {
-          return { ...room, currentCount: Math.max(0, room.currentCount - 1) };
+          const updated = { ...room, currentCount: Math.max(0, room.currentCount - 1), userId: room.userId || currentUser?.id };
+          import("./api").then(api => api.updateItem("rooms", room.id, updated));
+          return updated;
         }
         // Increment new room
         if (room.roomNumber === updatedStudent.roomNumber) {
-          return { ...room, currentCount: room.currentCount + 1 };
+          const updated = { ...room, currentCount: room.currentCount + 1, userId: room.userId || currentUser?.id };
+          import("./api").then(api => api.updateItem("rooms", room.id, updated));
+          return updated;
         }
         return room;
       }));
@@ -657,12 +474,15 @@ export default function App() {
     const studentToDelete = students.find(s => s.id === id);
     if (!studentToDelete) return;
 
+    import("./api").then(api => api.deleteItem("students", id));
     setStudents(prev => prev.filter(s => s.id !== id));
 
     // Decrement Room count
     setRooms(prevRooms => prevRooms.map(room => {
       if (room.roomNumber === studentToDelete.roomNumber) {
-        return { ...room, currentCount: Math.max(0, room.currentCount - 1) };
+        const updated = { ...room, currentCount: Math.max(0, room.currentCount - 1), userId: room.userId || currentUser?.id };
+        import("./api").then(api => api.updateItem("rooms", room.id, updated));
+        return updated;
       }
       return room;
     }));
@@ -682,14 +502,17 @@ export default function App() {
       studentName: `${student.name} ${student.surname}`,
       timestamp: formattedTimestamp,
       type,
-      notes
+      notes,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("student-logs", newLog, currentUser?.id));
     setLogs(prev => [...prev, newLog]);
   };
 
   // Handler: Delete Entry/Exit Log
   const handleDeleteLog = (id: string) => {
+    import("./api").then(api => api.deleteItem("student-logs", id));
     setLogs(prev => prev.filter(log => log.id !== id));
   };
 
@@ -703,19 +526,30 @@ export default function App() {
     const newRoom: Room = {
       ...newRoomData,
       id: 'room_' + Date.now(),
-      currentCount: 0
+      currentCount: 0,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("rooms", newRoom, currentUser?.id));
     setRooms(prev => [...prev, newRoom]);
   };
 
   // Handler: Update Room Status (Mevcut, Bakımda)
   const handleUpdateRoomStatus = (id: string, status: 'Mevcut' | 'Dolu' | 'Bakımda') => {
+    import("./api").then(api => { const r = rooms.find(x => x.id === id); if(r) api.updateItem("rooms", id, {...r, status, userId: r.userId || currentUser?.id}); });
     setRooms(prev => prev.map(room => room.id === id ? { ...room, status } : room));
+  };
+
+  // Handler: Update Room
+  const handleUpdateRoom = (updatedRoom: Room) => {
+    const updatedWithUser = { ...updatedRoom, userId: updatedRoom.userId || currentUser?.id };
+    import("./api").then(api => api.updateItem("rooms", updatedRoom.id, updatedWithUser));
+    setRooms(prev => prev.map(room => room.id === updatedRoom.id ? updatedWithUser : room));
   };
 
   // Handler: Delete Room
   const handleDeleteRoom = (id: string) => {
+    import("./api").then(api => api.deleteItem("rooms", id));
     setRooms(prev => prev.filter(r => r.id !== id));
   };
 
@@ -732,15 +566,19 @@ export default function App() {
       studentId,
       studentName: `${student.name} ${student.surname}`,
       timestamp: formattedTimestamp,
-      mealType
+      mealType,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("meal-logs", newMealLog, currentUser?.id));
     setMealLogs(prev => [...prev, newMealLog]);
   };
 
   // Handler: Update Weekly Meal Menu
   const handleUpdateMenu = (updatedMenuDay: MealMenu) => {
-    setMenu(prev => prev.map(day => day.id === updatedMenuDay.id ? updatedMenuDay : day));
+    const itemWithUser = { ...updatedMenuDay, userId: currentUser?.id };
+    import("./api").then(api => api.updateItem("meal-menu", updatedMenuDay.id, itemWithUser));
+    setMenu(prev => prev.map(day => day.id === updatedMenuDay.id ? itemWithUser : day));
   };
 
   // Handler: Add Payment
@@ -751,9 +589,11 @@ export default function App() {
     const newPayment: Payment = {
       ...newPaymentData,
       id: 'pay_' + Date.now(),
-      date: formattedDate
+      date: formattedDate,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("payments", newPayment, currentUser?.id));
     setPayments(prev => [...prev, newPayment]);
 
     // Update Student balance (if paid, S owes less, so their balance goes up, i.e. closer to 0 or positive)
@@ -775,9 +615,13 @@ export default function App() {
     const newPayments: Payment[] = newPaymentsData.map((payment, idx) => ({
       ...payment,
       id: `pay_${Date.now()}_${idx}`,
-      date: formattedDate
+      date: formattedDate,
+      userId: currentUser?.id
     }));
 
+    newPayments.forEach(p => {
+      import("./api").then(api => api.createItem("payments", p, currentUser?.id));
+    });
     setPayments(prev => [...prev, ...newPayments]);
 
     // Update Student balance for any payment that is 'Ödendi'
@@ -800,6 +644,7 @@ export default function App() {
 
   // Handler: Update Payment Status
   const handleUpdatePaymentStatus = (id: string, newStatus: 'Ödendi' | 'Bekliyor' | 'Gecikti') => {
+    import("./api").then(api => { const p = payments.find(x => x.id === id); if(p) api.updateItem("payments", id, {...p, status: newStatus, userId: p.userId || currentUser?.id}); });
     setPayments(prevPayments => prevPayments.map(payment => {
       if (payment.id === id) {
         // If transitioning to Ödendi, update student balance
@@ -831,6 +676,7 @@ export default function App() {
     const paymentToDelete = payments.find(p => p.id === id);
     if (!paymentToDelete) return;
 
+    import("./api").then(api => api.deleteItem("payments", id));
     setPayments(prev => prev.filter(p => p.id !== id));
 
     if (paymentToDelete.status === 'Ödendi') {
@@ -847,13 +693,16 @@ export default function App() {
   const handleAddExpense = (newExpenseData: Omit<Expense, 'id'>) => {
     const newExpense: Expense = {
       ...newExpenseData,
-      id: 'ex_' + Date.now()
+      id: 'ex_' + Date.now(),
+      userId: currentUser?.id
     };
+    import("./api").then(api => api.createItem("expenses", newExpense, currentUser?.id));
     setExpenses(prev => [...prev, newExpense]);
   };
 
   // Handler: Delete Expense
   const handleDeleteExpense = (id: string) => {
+    import("./api").then(api => api.deleteItem("expenses", id));
     setExpenses(prev => prev.filter(ex => ex.id !== id));
   };
 
@@ -866,14 +715,17 @@ export default function App() {
       ...newIssueData,
       id: 'issue_' + Date.now(),
       status: 'Yeni',
-      date: formattedDate
+      date: formattedDate,
+      userId: currentUser?.id
     };
 
+    import("./api").then(api => api.createItem("issues", newIssue, currentUser?.id));
     setIssues(prev => [...prev, newIssue]);
   };
 
   // Handler: Update Issue Status (Yeni, İşlemde, Çözüldü)
   const handleUpdateIssueStatus = (id: string, status: 'Yeni' | 'İşlemde' | 'Çözüldü', comment?: string) => {
+    import("./api").then(api => { const i = issues.find(x => x.id === id); if(i) api.updateItem("issues", id, {...i, status, comment: comment || i.comment}); });
     setIssues(prev => prev.map(issue => {
       if (issue.id === id) {
         return { ...issue, status, comment: comment || issue.comment };
@@ -884,6 +736,7 @@ export default function App() {
 
   // Handler: Delete Issue
   const handleDeleteIssue = (id: string) => {
+    import("./api").then(api => api.deleteItem("issues", id));
     setIssues(prev => prev.filter(issue => issue.id !== id));
   };
 
@@ -923,6 +776,7 @@ export default function App() {
             students={students} 
             onAddRoom={handleAddRoom} 
             onUpdateRoomStatus={handleUpdateRoomStatus} 
+            onUpdateRoom={handleUpdateRoom}
             onDeleteRoom={handleDeleteRoom} 
           />
         );

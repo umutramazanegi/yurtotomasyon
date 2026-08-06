@@ -11,7 +11,8 @@ import {
   X, 
   Users,
   ShieldAlert,
-  Download
+  Download,
+  Pencil
 } from 'lucide-react';
 import { Room, Student } from '../types';
 
@@ -20,6 +21,7 @@ interface RoomsProps {
   students: Student[];
   onAddRoom: (room: Omit<Room, 'id' | 'currentCount'>) => void;
   onUpdateRoomStatus: (id: string, status: 'Mevcut' | 'Dolu' | 'Bakımda') => void;
+  onUpdateRoom?: (room: Room) => void;
   onDeleteRoom: (id: string) => void;
 }
 
@@ -28,6 +30,7 @@ export default function Rooms({
   students, 
   onAddRoom, 
   onUpdateRoomStatus, 
+  onUpdateRoom,
   onDeleteRoom 
 }: RoomsProps) {
   const [selectedBlock, setSelectedBlock] = useState<string>('Tümü');
@@ -40,11 +43,23 @@ export default function Rooms({
   const [roomNumber, setRoomNumber] = useState('');
   const [capacity, setCapacity] = useState('4');
   const [block, setBlock] = useState('A');
-
-  const uniqueBlocks = Array.from(new Set(rooms.map(room => room.block))).sort();
   const [floor, setFloor] = useState('1');
   const [price, setPrice] = useState('4500');
+  const [priceType, setPriceType] = useState<'Günlük' | 'Aylık' | '6 Aylık'>('Aylık');
   const [status, setStatus] = useState<'Mevcut' | 'Dolu' | 'Bakımda'>('Mevcut');
+
+  // Edit Room Form States
+  const [showEditRoomModal, setShowEditRoomModal] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
+  const [editRoomNumber, setEditRoomNumber] = useState('');
+  const [editCapacity, setEditCapacity] = useState('4');
+  const [editBlock, setEditBlock] = useState('A');
+  const [editFloor, setEditFloor] = useState('1');
+  const [editPrice, setEditPrice] = useState('4500');
+  const [editPriceType, setEditPriceType] = useState<'Günlük' | 'Aylık' | '6 Aylık'>('Aylık');
+  const [editStatus, setEditStatus] = useState<'Mevcut' | 'Dolu' | 'Bakımda'>('Mevcut');
+
+  const uniqueBlocks = Array.from(new Set(rooms.map(room => room.block))).sort();
 
   // Filtered rooms
   const filteredRooms = rooms.filter(room => {
@@ -60,6 +75,7 @@ export default function Rooms({
       block,
       floor: parseInt(floor) || 1,
       price: parseFloat(price) || 4500,
+      priceType,
       status
     });
 
@@ -69,8 +85,40 @@ export default function Rooms({
     setBlock('A');
     setFloor('1');
     setPrice('4500');
+    setPriceType('Aylık');
     setStatus('Mevcut');
     setShowAddRoomModal(false);
+  };
+
+  const handleOpenEditModal = (room: Room) => {
+    setEditingRoom(room);
+    setEditRoomNumber(room.roomNumber);
+    setEditCapacity(room.capacity.toString());
+    setEditBlock(room.block);
+    setEditFloor(room.floor.toString());
+    setEditPrice(room.price.toString());
+    setEditPriceType(room.priceType || 'Aylık');
+    setEditStatus(room.status);
+    setShowEditRoomModal(true);
+  };
+
+  const handleEditRoomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRoom || !onUpdateRoom) return;
+
+    onUpdateRoom({
+      ...editingRoom,
+      roomNumber: editRoomNumber,
+      capacity: parseInt(editCapacity) || 4,
+      block: editBlock,
+      floor: parseInt(editFloor) || 1,
+      price: parseFloat(editPrice) || 4500,
+      priceType: editPriceType,
+      status: editStatus
+    });
+
+    setShowEditRoomModal(false);
+    setEditingRoom(null);
   };
 
   // Get occupants of a room
@@ -183,7 +231,7 @@ export default function Rooms({
                     </div>
                     <div>
                       <h3 className="font-bold text-slate-900 text-base">{room.block} Blok - {room.roomNumber}</h3>
-                      <p className="text-xs text-slate-400">{room.floor}. Kat • {room.price.toLocaleString('tr-TR')} ₺ / Ay</p>
+                      <p className="text-xs text-slate-400">{room.floor}. Kat • {room.price.toLocaleString('tr-TR')} ₺ / {room.priceType || 'Aylık'}</p>
                     </div>
                   </div>
 
@@ -274,6 +322,13 @@ export default function Rooms({
                         title="Odayı Bakıma Al"
                       >
                         <Wrench className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => handleOpenEditModal(room)}
+                        className="p-1.5 rounded-lg border border-slate-100 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
+                        title="Odayı Düzenle (Fiyat, Kapasite, Tip vb.)"
+                      >
+                        <Pencil className="h-4 w-4" />
                       </button>
                     </div>
 
@@ -378,16 +433,31 @@ export default function Rooms({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Aylık Ücret (₺)</label>
-                <input
-                  type="number"
-                  required
-                  placeholder="4500"
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Oda Ücreti (₺)</label>
+                  <input
+                    type="number"
+                    required
+                    placeholder="4500"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Fiyat Tipi</label>
+                  <select
+                    value={priceType}
+                    onChange={(e) => setPriceType(e.target.value as 'Günlük' | 'Aylık' | '6 Aylık')}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 font-medium"
+                  >
+                    <option value="Aylık">Aylık</option>
+                    <option value="Günlük">Günlük</option>
+                    <option value="6 Aylık">6 Aylık</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -415,6 +485,146 @@ export default function Rooms({
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium text-sm transition-all shadow-sm cursor-pointer"
                 >
                   Odayı Ekle
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Room Modal */}
+      {showEditRoomModal && editingRoom && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-xl max-w-md w-full overflow-hidden flex flex-col">
+            {/* Header */}
+            <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <Pencil className="h-5 w-5 text-indigo-600" />
+                <h3 className="font-sans font-bold text-slate-900">Oda Bilgilerini Düzenle</h3>
+              </div>
+              <button
+                onClick={() => {
+                  setShowEditRoomModal(false);
+                  setEditingRoom(null);
+                }}
+                className="p-1 hover:bg-slate-200 text-slate-400 hover:text-slate-600 rounded-full transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleEditRoomSubmit} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Oda Numarası</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Örn: 104"
+                    value={editRoomNumber}
+                    onChange={(e) => setEditRoomNumber(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Maksimum Kapasite</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="100"
+                    placeholder="Örn: 4"
+                    value={editCapacity}
+                    onChange={(e) => setEditCapacity(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Blok (A, B, C...)</label>
+                  <input
+                    type="text"
+                    required
+                    list="blocks-list"
+                    placeholder="Örn: A veya Erkek"
+                    value={editBlock}
+                    onChange={(e) => setEditBlock(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Bulunduğu Kat</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="6"
+                    value={editFloor}
+                    onChange={(e) => setEditFloor(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Oda Ücreti (₺)</label>
+                  <input
+                    type="number"
+                    required
+                    placeholder="4500"
+                    value={editPrice}
+                    onChange={(e) => setEditPrice(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Fiyat Tipi</label>
+                  <select
+                    value={editPriceType}
+                    onChange={(e) => setEditPriceType(e.target.value as 'Günlük' | 'Aylık' | '6 Aylık')}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 font-medium"
+                  >
+                    <option value="Aylık">Aylık</option>
+                    <option value="Günlük">Günlük</option>
+                    <option value="6 Aylık">6 Aylık</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Oda Durumu</label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as 'Mevcut' | 'Dolu' | 'Bakımda')}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
+                >
+                  <option value="Mevcut">Kullanıma Hazır (Mevcut)</option>
+                  <option value="Dolu">Dolu</option>
+                  <option value="Bakımda">Arızalı / Bakımda</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEditRoomModal(false);
+                    setEditingRoom(null);
+                  }}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-medium text-sm transition-all cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium text-sm transition-all shadow-sm cursor-pointer"
+                >
+                  Değişiklikleri Kaydet
                 </button>
               </div>
             </form>

@@ -1,5 +1,4 @@
 # Nixpacks configuration to force Node.js build provider
-[providers]
 providers = ['node']
 
 [phases.setup]

@@ -35,7 +35,8 @@ interface SystemSettingsProps {
   licenseInfo: LicenseInfo;
   onActivateLicense: (key: string) => { success: boolean; message: string };
   onExportBackup: () => void;
-  onImportBackup: (jsonData: string) => { success: boolean; error?: string };
+  onExportSqlBackup?: () => void;
+  onImportBackup: (content: string, isSql?: boolean) => Promise<{ success: boolean; error?: string }> | { success: boolean; error?: string };
   currentUser: AppUser | null;
   users: AppUser[];
   onAddUser: (
@@ -72,6 +73,7 @@ export default function SystemSettings({
   licenseInfo,
   onActivateLicense,
   onExportBackup,
+  onExportSqlBackup,
   onImportBackup,
   currentUser,
   users,
@@ -112,6 +114,35 @@ export default function SystemSettings({
   // DB Storage Statistics State
   const [dbStorage, setDbStorage] = useState<DatabaseStorageOverview | null>(null);
   const [isLoadingDbStats, setIsLoadingDbStats] = useState(false);
+
+  // SQL Text Preview / Copy Modal State
+  const [showSqlTextModal, setShowSqlTextModal] = useState(false);
+  const [sqlTextContent, setSqlTextContent] = useState('');
+  const [isFetchingSqlText, setIsFetchingSqlText] = useState(false);
+  const [sqlCopySuccess, setSqlCopySuccess] = useState(false);
+
+  const sqlDownloadUrl = `/api/export-sql?userId=${encodeURIComponent(currentUser?.id || '')}&role=${encodeURIComponent(currentUser?.role || '')}`;
+  const jsonDownloadUrl = `/api/export-json?userId=${encodeURIComponent(currentUser?.id || '')}&role=${encodeURIComponent(currentUser?.role || '')}`;
+
+  const handleFetchSqlText = async () => {
+    setIsFetchingSqlText(true);
+    try {
+      const res = await fetch(sqlDownloadUrl);
+      const text = await res.text();
+      setSqlTextContent(text);
+      setShowSqlTextModal(true);
+    } catch (err) {
+      alert("SQL metni alınırken hata oluştu: " + (err as Error).message);
+    } finally {
+      setIsFetchingSqlText(false);
+    }
+  };
+
+  const handleCopySqlText = () => {
+    navigator.clipboard.writeText(sqlTextContent);
+    setSqlCopySuccess(true);
+    setTimeout(() => setSqlCopySuccess(false), 2500);
+  };
 
   React.useEffect(() => {
     setIsLoadingDbStats(true);
@@ -263,20 +294,23 @@ export default function SystemSettings({
   };
 
   const processBackupFile = (file: File) => {
-    if (file.type !== 'application/json' && !file.name.endsWith('.json')) {
-      setImportStatus({ success: false, message: 'Lütfen geçerli bir .json uzantılı yedek dosyası seçiniz.' });
+    const isSql = file.name.toLowerCase().endsWith('.sql');
+    const isJson = file.type === 'application/json' || file.name.toLowerCase().endsWith('.json');
+
+    if (!isSql && !isJson) {
+      setImportStatus({ success: false, message: 'Lütfen geçerli bir MSSQL (.sql) veya JSON (.json) uzantılı yedek dosyası seçiniz.' });
       return;
     }
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const text = event.target?.result as string;
-        const result = onImportBackup(text);
+        const result = await onImportBackup(text, isSql);
         if (result.success) {
           setImportStatus({ 
             success: true, 
-            message: 'Veritabanı yedek dosyası başarıyla yüklendi! Tüm verileriniz başarıyla güncellendi.' 
+            message: `Veritabanı yedek dosyası (${isSql ? 'MSSQL .sql' : 'JSON'}) başarıyla yüklendi! Tüm verileriniz güncellendi.` 
           });
           if (fileInputRef.current) fileInputRef.current.value = '';
         } else {
@@ -495,19 +529,45 @@ export default function SystemSettings({
                     </div>
                     <div>
                       <h4 className="font-bold text-slate-800 text-sm">Veritabanını İndir</h4>
-                      <p className="text-[11px] text-slate-400">Tüm verileri .json uzantılı tek bir dosya olarak yedekler.</p>
+                      <p className="text-[11px] text-slate-400">Verilerinizi MSSQL (.sql) veya JSON (.json) formatında yedekleyin.</p>
                     </div>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Sistemde bulunan tüm odalar, üyeler, yemek listeleri, taksit ödemeleri ve arıza kayıtları bilgisayarınıza indirilir.
+                    {currentUser?.role === 'Admin' 
+                      ? 'Sistemdeki tüm odalar, öğrenciler, yemek listeleri, ödemeler ve kayıtlar Microsoft SQL Server uyumlu .sql betiği veya .json dosyası olarak indirilir.' 
+                      : 'Kullanıcı yetkileriniz kapsamında yalnızca kendi kullanıcı hesabınıza ait veriler yedeklenecektir.'}
                   </p>
-                  <button
-                    onClick={onExportBackup}
-                    className="w-full mt-2 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition-all shadow-sm cursor-pointer flex items-center justify-center space-x-1.5"
-                  >
-                    <FileJson className="h-4 w-4" />
-                    <span>Yedek Dosyasını İndir (JSON)</span>
-                  </button>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <a
+                      href={sqlDownloadUrl}
+                      download={`polimersoft_mssql_yedek_${new Date().toISOString().slice(0, 10)}.sql`}
+                      className="py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl transition-all shadow-sm cursor-pointer flex items-center justify-center space-x-1.5 no-underline"
+                    >
+                      <Database className="h-4 w-4" />
+                      <span>MSSQL Yedeği (.sql)</span>
+                    </a>
+                    <a
+                      href={jsonDownloadUrl}
+                      download={`polimersoft_yedek_${new Date().toISOString().slice(0, 10)}.json`}
+                      className="py-2 px-3 bg-slate-700 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl transition-all shadow-sm cursor-pointer flex items-center justify-center space-x-1.5 no-underline"
+                    >
+                      <FileJson className="h-4 w-4" />
+                      <span>JSON Yedeği (.json)</span>
+                    </a>
+                  </div>
+
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={handleFetchSqlText}
+                      disabled={isFetchingSqlText}
+                      className="w-full py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[11px] rounded-lg transition-all flex items-center justify-center space-x-1.5 border border-slate-200 cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{isFetchingSqlText ? 'Hazırlanıyor...' : 'Alternatif: SQL Kodunu Göster / Panoya Kopyala'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Upload/Restore Backup */}
@@ -518,7 +578,7 @@ export default function SystemSettings({
                     </div>
                     <div>
                       <h4 className="font-bold text-slate-800 text-sm">Veritabanını Geri Yükle</h4>
-                      <p className="text-[11px] text-slate-400">Daha önce indirdiğiniz bir yedeği sisteme yükler.</p>
+                      <p className="text-[11px] text-slate-400">MSSQL (.sql) veya JSON (.json) yedek dosyasını yükleyin.</p>
                     </div>
                   </div>
 
@@ -535,12 +595,12 @@ export default function SystemSettings({
                     }`}
                   >
                     <span className="text-[11px] text-slate-500 font-medium block">
-                      Dosyayı buraya sürükleyin veya <strong className="text-indigo-600">tıklayıp seçin</strong>
+                      <strong className="text-indigo-600 font-semibold">.sql</strong> veya <strong className="text-indigo-600 font-semibold">.json</strong> dosyasını buraya sürükleyin veya <strong>tıklayıp seçin</strong>
                     </span>
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".json"
+                      accept=".sql,.json"
                       onChange={handleFileChange}
                       className="hidden"
                     />
@@ -1238,6 +1298,54 @@ export default function SystemSettings({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* SQL Text View / Copy Modal */}
+      {showSqlTextModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-100 max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center space-x-2">
+                <Database className="h-5 w-5 text-indigo-600" />
+                <h3 className="font-bold text-slate-800 text-sm">MSSQL Yedeği - SQL Kod Metni</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSqlTextModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200/50 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            
+            <div className="p-4 overflow-y-auto flex-1 font-mono text-xs bg-slate-900 text-emerald-400 rounded-xl m-4 p-4 whitespace-pre-wrap select-all max-h-[50vh] border border-slate-800 shadow-inner">
+              {sqlTextContent}
+            </div>
+            
+            <div className="p-4 border-t border-slate-100 flex items-center justify-between bg-slate-50">
+              <p className="text-xs text-slate-500">
+                Bu kodu kopyalayıp SSMS (SQL Server Management Studio) veya metin belgesine kaydedebilirsiniz.
+              </p>
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  onClick={handleCopySqlText}
+                  className="py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl flex items-center space-x-1.5 transition-all shadow-sm cursor-pointer"
+                >
+                  {sqlCopySuccess ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{sqlCopySuccess ? 'Kopyalandı!' : 'Tüm SQL Metnini Kopyala'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSqlTextModal(false)}
+                  className="py-2 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold text-xs rounded-xl cursor-pointer"
+                >
+                  Kapat
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

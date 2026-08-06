@@ -84,3 +84,28 @@ export const fetchDatabaseStats = async () => {
   const res = await fetch(`${API_URL}/database-stats`);
   return res.json();
 };
+
+export const exportSqlBackup = async (userId?: string, role?: string): Promise<string> => {
+  const params = new URLSearchParams();
+  if (userId) params.append('userId', userId);
+  if (role) params.append('role', role);
+  const queryString = params.toString() ? `?${params.toString()}` : '';
+  const res = await fetch(`${API_URL}/export-sql${queryString}`);
+  if (!res.ok) {
+    throw new Error('MSSQL yedeği oluşturulurken sunucu hatası gerçekleşti.');
+  }
+  return await res.text();
+};
+
+export const importSqlBackup = async (sqlScript: string) => {
+  const res = await fetch(`${API_URL}/import-sql`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sqlScript })
+  });
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    throw new Error(data.error || 'MSSQL yedeği yüklenemedi.');
+  }
+  return data;
+};

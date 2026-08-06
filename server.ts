@@ -322,7 +322,8 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.text({ limit: '50mb' }));
 
   // Initialize DB
   await initDB();
@@ -967,7 +968,161 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development
+  // Export MSSQL SQL Dump File (.sql)
+  app.get('/api/export-sql', async (req, res) => {
+    try {
+      const { userId, role } = req.query;
+      const isAdmin = !role || String(role).toLowerCase() === 'admin';
+
+      const formatVal = (v: any) => {
+        if (v === null || v === undefined) return 'NULL';
+        if (typeof v === 'number') return v.toString();
+        if (typeof v === 'boolean') return v ? '1' : '0';
+        const str = String(v).replace(/'/g, "''");
+        return `N'${str}'`;
+      };
+
+      const tableNames = ['Users', 'Students', 'Rooms', 'Payments', 'Expenses', 'Issues', 'MealMenu', 'MealLogs', 'StudentLogs', 'Settings'];
+      const dateStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+
+      let sqlScript = `-- ========================================================\n`;
+      sqlScript += `-- Polimersoft Apart Otomasyonu - MSSQL Veritabanı Yedeği\n`;
+      sqlScript += `-- Oluşturulma Tarihi: ${dateStr}\n`;
+      sqlScript += `-- Mod: ${isAdmin ? 'Tüm Sistem Yedeği (Yönetici)' : 'Kullanıcı Özel Yedeği (' + userId + ')'}\n`;
+      sqlScript += `-- ========================================================\n\n`;
+
+      for (const tName of tableNames) {
+        try {
+          let queryStr = `SELECT * FROM ${tName}`;
+          if (!isAdmin && userId) {
+            if (tName === 'Users') {
+              queryStr = `SELECT * FROM Users WHERE id = '${userId}' OR username = '${userId}'`;
+            } else if (tName === 'StudentLogs') {
+              queryStr = `SELECT * FROM StudentLogs WHERE studentId = '${userId}' OR studentName LIKE N'%${userId}%'`;
+            } else if (tName === 'MealLogs') {
+              queryStr = `SELECT * FROM MealLogs WHERE studentId = '${userId}' OR studentName LIKE N'%${userId}%'`;
+            } else {
+              // Non-admin user does not export system-wide tables
+              continue;
+            }
+          }
+
+          const result = await sql.query(queryStr);
+          const rows = result.recordset || [];
+
+          sqlScript += `-- --------------------------------------------------------\n`;
+          sqlScript += `-- Tablo: [${tName}] (${rows.length} Kayıt)\n`;
+          sqlScript += `-- --------------------------------------------------------\n`;
+          sqlScript += `DELETE FROM [${tName}];\n`;
+
+          if (rows.length > 0) {
+            const keys = Array.from(new Set(rows.flatMap((r: any) => Object.keys(r))));
+            const cols = keys.map(k => `[${k}]`).join(', ');
+
+            sqlScript += `INSERT INTO [${tName}] (${cols}) VALUES\n`;
+            const valLines = rows.map((row: any) => {
+              const vals = keys.map(k => formatVal(row[k])).join(', ');
+              return `(${vals})`;
+            });
+            sqlScript += valLines.join(',\n') + `;\n\n`;
+          } else {
+            sqlScript += `-- Tablo boş\n\n`;
+          }
+        } catch (tableErr) {
+          sqlScript += `-- Tablo [${tName}] okunamadı: ${(tableErr as Error).message}\n\n`;
+        }
+      }
+
+      const formattedDate = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="polimersoft_mssql_yedek_${formattedDate}.sql"`);
+      res.send(sqlScript);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Export JSON Backup File (.json)
+  app.get('/api/export-json', async (req, res) => {
+    try {
+      const { userId, role } = req.query;
+      const isAdmin = !role || String(role).toLowerCase() === 'admin';
+
+      const tableNames = ['Users', 'Students', 'Rooms', 'Payments', 'Expenses', 'Issues', 'MealMenu', 'MealLogs', 'StudentLogs', 'Settings'];
+      const dumpData: Record<string, any> = {};
+
+      for (const tName of tableNames) {
+        try {
+          let queryStr = `SELECT * FROM ${tName}`;
+          if (!isAdmin && userId) {
+            if (tName === 'Users') {
+              queryStr = `SELECT * FROM Users WHERE id = '${userId}' OR username = '${userId}'`;
+            } else if (tName === 'StudentLogs') {
+              queryStr = `SELECT * FROM StudentLogs WHERE studentId = '${userId}' OR studentName LIKE N'%${userId}%'`;
+            } else if (tName === 'MealLogs') {
+              queryStr = `SELECT * FROM MealLogs WHERE studentId = '${userId}' OR studentName LIKE N'%${userId}%'`;
+            } else {
+              continue;
+            }
+          }
+          const result = await sql.query(queryStr);
+          dumpData[tName] = result.recordset || [];
+        } catch (e) {
+          dumpData[tName] = [];
+        }
+      }
+
+      const formattedDate = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="polimersoft_yedek_${formattedDate}.json"`);
+      res.send(JSON.stringify(dumpData, null, 2));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Import MSSQL SQL Dump File (.sql)
+  app.post('/api/import-sql', async (req, res) => {
+    try {
+      let script = '';
+      if (typeof req.body === 'string') {
+        script = req.body;
+      } else if (req.body && req.body.sqlScript) {
+        script = req.body.sqlScript;
+      }
+
+      if (!script || typeof script !== 'string' || script.trim().length === 0) {
+        return res.status(400).json({ error: 'Lütfen geçerli bir MSSQL (.sql) yedek dosyası içeriği gönderin.' });
+      }
+
+      const cleanScript = script.trim();
+
+      // Try batch execution first
+      try {
+        await sql.query(cleanScript);
+      } catch (batchErr) {
+        // Fallback: Split statements by semicolon or GO
+        const stmts = cleanScript
+          .split(/;\s*[\r\n]+|GO\b/i)
+          .map(s => s.trim())
+          .filter(s => s.length > 0 && !s.startsWith('--'));
+
+        for (const stmt of stmts) {
+          if (stmt) {
+            try {
+              await sql.query(stmt);
+            } catch (singleErr) {
+              console.warn("SQL statement execution warning:", singleErr);
+            }
+          }
+        }
+      }
+
+      res.json({ success: true, message: 'MSSQL veritabanı yedeği başarıyla geri yüklendi!' });
+    } catch (err) {
+      res.status(500).json({ error: 'Geri yükleme hatası: ' + (err as Error).message });
+    }
+  });
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { 

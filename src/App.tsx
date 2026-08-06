@@ -344,9 +344,38 @@ export default function App() {
     return { success: true, message: `Tebrikler! ${check.type} lisansınız başarıyla aktifleştirildi. Son geçerlilik tarihi: ${expiry}` };
   };
 
+  // Handler: Export Database (MSSQL SQL Dump File)
+  const handleExportSqlBackup = async () => {
+    try {
+      const api = await import("./api");
+      const sqlText = await api.exportSqlBackup(currentUser?.id, currentUser?.role);
+      const blob = new Blob([sqlText], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const date = new Date();
+      const formattedDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      
+      a.href = url;
+      a.download = `polimersoft_mssql_yedek_${formattedDate}.sql`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert("MSSQL Yedeği indirilirken hata oluştu: " + (err as Error).message);
+    }
+  };
+
   // Handler: Export Database (JSON Backup)
   const handleExportBackup = () => {
-    const backupData = {
+    const isAdmin = currentUser?.role === 'Admin';
+
+    const userOnlyBackup = {
+      yurt_users: users.filter(u => u.id === currentUser?.id || u.username.toLowerCase() === currentUser?.username.toLowerCase()),
+      yurt_logs: logs.filter(l => l.studentId === currentUser?.id || l.studentName === currentUser?.fullName)
+    };
+
+    const fullBackup = {
       yurt_name: dormitoryName,
       yurt_students: students,
       yurt_rooms: rooms,
@@ -355,9 +384,13 @@ export default function App() {
       yurt_meal_logs: mealLogs,
       yurt_payments: payments,
       yurt_issues: issues,
+      yurt_expenses: expenses,
       yurt_license: licenseInfo,
-      yurt_used_licenses: usedLicenses
+      yurt_used_licenses: usedLicenses,
+      yurt_users: users
     };
+
+    const backupData = isAdmin ? fullBackup : userOnlyBackup;
 
     const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -373,48 +406,58 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Handler: Import Database (JSON Restore)
-  const handleImportBackup = (jsonData: string) => {
+  // Handler: Import Database (Supports both MSSQL .sql and JSON .json)
+  const handleImportBackup = async (fileContent: string, isSql: boolean = false): Promise<{ success: boolean; error?: string }> => {
     try {
-      const data = JSON.parse(jsonData);
-      if (!data || (data.yurt_students === undefined && data.yurt_rooms === undefined)) {
-        return { success: false, error: 'Yüklenen dosya geçerli bir yedek yapısına sahip değil.' };
-      }
+      const trimmed = fileContent.trim();
+      const checkSql = isSql || trimmed.startsWith('--') || /INSERT\s+INTO/i.test(trimmed) || /DELETE\s+FROM/i.test(trimmed);
 
-      if (data.yurt_name !== undefined) {
-        setDormitoryName(data.yurt_name);
-      }
-      if (data.yurt_students !== undefined) {
-        setStudents(data.yurt_students);
-      }
-      if (data.yurt_rooms !== undefined) {
-        setRooms(data.yurt_rooms);
-      }
-      if (data.yurt_logs !== undefined) {
-        setLogs(data.yurt_logs);
-      }
-      if (data.yurt_menu !== undefined) {
-        setMenu(data.yurt_menu);
-      }
-      if (data.yurt_meal_logs !== undefined) {
-        setMealLogs(data.yurt_meal_logs);
-      }
-      if (data.yurt_payments !== undefined) {
-        setPayments(data.yurt_payments);
-      }
-      if (data.yurt_issues !== undefined) {
-        setIssues(data.yurt_issues);
-      }
-      if (data.yurt_license !== undefined) {
-        setLicenseInfo(data.yurt_license);
-      }
-      if (data.yurt_used_licenses !== undefined) {
-        setUsedLicenses(data.yurt_used_licenses);
-      }
+      if (checkSql) {
+        // Execute SQL restore on MSSQL database
+        const api = await import("./api");
+        try {
+          await api.importSqlBackup(trimmed);
+          // Reload user data from MSSQL server
+          await loadUserData(currentUser?.id);
+          return { success: true };
+        } catch (sqlErr) {
+          // Fallback parser if server call fails
+          const { parseSqlDump } = await import("./utils/sqlParser");
+          const parsedData = parseSqlDump(trimmed);
+          if (parsedData.yurt_students) setStudents(parsedData.yurt_students);
+          if (parsedData.yurt_rooms) setRooms(parsedData.yurt_rooms);
+          if (parsedData.yurt_logs) setLogs(parsedData.yurt_logs);
+          if (parsedData.yurt_menu) setMenu(parsedData.yurt_menu);
+          if (parsedData.yurt_meal_logs) setMealLogs(parsedData.yurt_meal_logs);
+          if (parsedData.yurt_payments) setPayments(parsedData.yurt_payments);
+          if (parsedData.yurt_issues) setIssues(parsedData.yurt_issues);
+          if (parsedData.yurt_expenses) setExpenses(parsedData.yurt_expenses);
+          if (parsedData.yurt_users) setUsers(parsedData.yurt_users);
+          return { success: true };
+        }
+      } else {
+        // JSON format import
+        const data = JSON.parse(fileContent);
+        if (!data || (data.yurt_students === undefined && data.yurt_rooms === undefined)) {
+          return { success: false, error: 'Yüklenen dosya geçerli bir yedek yapısına sahip değil.' };
+        }
 
-      return { success: true };
+        if (data.yurt_name !== undefined) setDormitoryName(data.yurt_name);
+        if (data.yurt_students !== undefined) setStudents(data.yurt_students);
+        if (data.yurt_rooms !== undefined) setRooms(data.yurt_rooms);
+        if (data.yurt_logs !== undefined) setLogs(data.yurt_logs);
+        if (data.yurt_menu !== undefined) setMenu(data.yurt_menu);
+        if (data.yurt_meal_logs !== undefined) setMealLogs(data.yurt_meal_logs);
+        if (data.yurt_payments !== undefined) setPayments(data.yurt_payments);
+        if (data.yurt_issues !== undefined) setIssues(data.yurt_issues);
+        if (data.yurt_expenses !== undefined) setExpenses(data.yurt_expenses);
+        if (data.yurt_license !== undefined) setLicenseInfo(data.yurt_license);
+        if (data.yurt_used_licenses !== undefined) setUsedLicenses(data.yurt_used_licenses);
+
+        return { success: true };
+      }
     } catch (err) {
-      return { success: false, error: 'Dosya okunurken veya ayrıştırılırken hata oluştu.' };
+      return { success: false, error: 'Dosya okunurken veya ayrıştırılırken hata oluştu: ' + (err as Error).message };
     }
   };
 
@@ -820,6 +863,7 @@ export default function App() {
             licenseInfo={licenseInfo}
             onActivateLicense={handleActivateLicense}
             onExportBackup={handleExportBackup}
+            onExportSqlBackup={handleExportSqlBackup}
             onImportBackup={handleImportBackup}
             currentUser={currentUser}
             users={users}

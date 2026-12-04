@@ -824,8 +824,10 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   // No-cache for API responses (prevents sensitive data in shared caches)
+  // and a UTF-8 charset default for text/JSON payloads.
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
     next();
   });
 
@@ -1628,8 +1630,24 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath, { index: false }));
-    app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+    // Force UTF-8 charset on static text assets.
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const ext = path.extname(filePath).toLowerCase();
+          if (ext === '.html') res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          else if (ext === '.css') res.setHeader('Content-Type', 'text/css; charset=utf-8');
+          else if (ext === '.js' || ext === '.mjs') res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          else if (ext === '.json') res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          else if (ext === '.svg') res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        },
+      })
+    );
+    app.get('*', (_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
   }
 
   /* --------------------- error handler --------------------- */

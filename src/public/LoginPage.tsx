@@ -1,0 +1,115 @@
+import React, { useState } from 'react';
+import { AlertCircle, Eye, EyeOff, Lock, Loader2, LogIn, User } from 'lucide-react';
+import AuthLayout from './AuthLayout';
+import { useI18n } from '../i18n';
+import { login } from '../api';
+import type { SessionData } from '../types';
+
+export default function LoginPage({
+  navigate,
+  onSession,
+}: {
+  navigate: (p: string) => void;
+  onSession: (s: SessionData) => void;
+}) {
+  const { t } = useI18n();
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!identifier.trim() || !password) {
+      setError('Lütfen tüm alanları doldurun.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const session = await login(identifier.trim(), password);
+      onSession(session);
+    } catch (err: any) {
+      setError(err.message || 'Giriş yapılamadı.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <AuthLayout
+      navigate={navigate}
+      title={t('auth.loginTitle')}
+      subtitle={t('auth.loginSubtitle')}
+      footer={
+        <>
+          {t('auth.noAccount')}{' '}
+          <button onClick={() => navigate('/register')} className="font-bold text-brand-400 hover:text-brand-300">
+            {t('auth.register')}
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <div>
+          <label htmlFor="login-identifier" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-navy-100/60">
+            {t('auth.identifier')}
+          </label>
+          <div className="relative">
+            <User className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-white/35" />
+            <input
+              id="login-identifier"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              autoComplete="username"
+              placeholder="admin"
+              className="w-full rounded-xl border border-white/10 bg-white/5 py-3 pl-10 pr-4 text-sm text-white placeholder-white/25 outline-none transition focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/30"
+            />
+          </div>
+        </div>
+        <div>
+          <label htmlFor="login-password" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-navy-100/60">
+            {t('auth.password')}
+          </label>
+          <div className="relative">
+            <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-white/35" />
+            <input
+              id="login-password"
+              type={show ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              placeholder="••••••••"
+              className="w-full rounded-xl border border-white/10 bg-white/5 py-3 pl-10 pr-11 text-sm text-white placeholder-white/25 outline-none transition focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/30"
+            />
+            <button
+              type="button"
+              onClick={() => setShow((s) => !s)}
+              className="absolute right-3 top-3 rounded-md p-0.5 text-white/40 hover:text-white"
+              aria-label={show ? t('auth.hide') : t('auth.show')}
+            >
+              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-3 text-sm font-bold text-navy-950 transition-colors hover:bg-brand-400 disabled:opacity-60"
+        >
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+          {t('auth.loginBtn')}
+        </button>
+      </form>
+    </AuthLayout>
+  );
+}

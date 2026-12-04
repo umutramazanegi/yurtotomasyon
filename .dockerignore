@@ -1,5 +1,9 @@
 node_modules
 dist
+data
 .git
-.env
+.gitignore
 *.log
+.env
+.env.*
+!/.env.example

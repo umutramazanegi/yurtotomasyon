@@ -1,58 +1,66 @@
-# Polimersoft Yurt & Apart Otomasyonu
+# Polimersoft — Apart & Yurt Yönetim Sistemi
 
-Node.js (Express) + React (TypeScript / Vite) mimarisine sahip web tabanlı Yurt ve Apart Yönetim Otomasyonu.
+Apart, yurt ve konaklama işletmeleri için çok kiracılı (multi-tenant) yönetim paneli. React + Vite arayüzü, Express sunucusu ve SQLite veritabanı ile çalışır. Dokploy üzerinde tek konteyner olarak yayına alınabilir.
 
----
+## Teknoloji
 
-## 🚀 Sunucuya Dağıtım (Deployment Guidelines for Dokploy / Coolify / Railway / VPS)
+- **Ön yüz:** React 19, Vite 6, Tailwind CSS 4, lucide-react
+- **Sunucu:** Express 4, TypeScript
+- **Veritabanı:** SQLite (`better-sqlite3`), `data/apart.db`
+- **Kimlik:** Sunucu taraflı oturum (HttpOnly imzalı çerez), scrypt şifre hash'i
+- **PDF:** `pdfkit` (barınma sözleşmesi ve tahsilat makbuzu)
 
-Bu proje **Node.js 20 (Express + Vite)** mimarisine sahiptir. Otomatik derleme araçlarının (Nixpacks, Railway, Dokploy) yanlış dil algılamasını engellemek için projeye **`nixpacks.toml`** ve **`Dockerfile`** eklenmiştir.
+## Özellikler
 
-### 1. Dokploy / Coolify ile Dağıtım Adımları
+- Çok kiracılı veri izolasyonu (`property_id` + oturum), IDOR koruması
+- 7 günlük otomatik deneme; Aylık, 3 Aylık, 6 Aylık, Yıllık paketler ve yatak/şube limitleri
+- Lisans bitimine 5 gün kala uyarı bandı; süre dolunca kilit ekranı + API'de 403
+- Süper Admin paneli: işletmeler, lisans uzatma/yükseltme, askıya alma, site & vitrin ayarları
+- Modüller: oda/yatak haritası, öğrenci/misafir kaydı, dijital sözleşme (PDF), taksit & tahsilat (makbuz PDF), WhatsApp/SMS hatırlatma, arıza/bakım/demirbaş, giriş-çıkış & izin, raporlar (Excel dışa aktarma), personel & rol yetkileri, duyurular, yemekhane
+- 5 dil (TR/EN/AR/DE/RU, Arapça RTL), çerez onayı, KVKK ve yasal sayfalar
+- Dinamik tanıtım anasayfası ve split-screen giriş ekranı
 
-1. **GitHub Reposunu Güncelleyin**:
-   - Yapılan değişikliklerin (`Dockerfile`, `nixpacks.toml`, vb.) GitHub reposuna (`github.com/umutramazanegi/YurtOtomasyonu.git`) push edildiğinden emin olun.
-
-2. **Dokploy / Coolify Ayarları**:
-   - **Build Type (Derleme Tipi)**: `Dockerfile` olarak seçin.
-   - **Port**: `3000`
-   - **Environment Variables (Çevre Değişkenleri)**:
-     - `NODE_ENV=production`
-     - `PORT=3000`
-     - `MSSQL_SERVER` (Eğer harici MSSQL veritabanı kullanıyorsanız)
-     - `MSSQL_USER`
-     - `MSSQL_PASSWORD`
-     - `MSSQL_DATABASE`
-
-3. **Yeniden Dağıt (Redeploy)** butonuna basın.
-
----
-
-## 🛠️ Gelecekteki Projelerde Aynı Hatayı Yaşamamak İçin İstem (Prompt) Önerisi
-
-Yapay zeka araçları ile yeni bir proje oluştururken veya GitHub'a aktarırken aşağıdaki prompt'u kullanarak doğrudan `nixpacks.toml` ve `Dockerfile` ürettirebilirsiniz:
-
-```text
-Bu proje Node.js (Express) ve React (Vite/TypeScript) mimarisindedir. Dokploy, Coolify veya Railway gibi sunucu dağıtım araçlarında Nixpacks'in yanlışlıkla C#/.NET veya farklı bir dil algılamasını engellemek için:
-1. Proje kök dizinine Node.js 20 sağlayıcısını zorlayan bir `nixpacks.toml` oluştur.
-2. Production kullanımı için çok aşamalı (multi-stage) bir `Dockerfile` ve `.dockerignore` dosyası oluştur.
-3. Sunucu portunu 3000 olarak ayarla.
-```
-
----
-
-## 💻 Yerel Geliştirme (Local Development)
+## Yerel geliştirme
 
 ```bash
-# Bağımlılıkları yükleyin
 npm install
+cp .env.example .env      # Windows: Copy-Item .env.example .env
+npm run dev               # http://localhost:3000
+```
 
-# Geliştirme sunucusunu başlatın
-npm run dev
+Üretim derlemesi:
 
-# Production derlemesi alın
+```bash
 npm run build
-
-# Production sunucusunu çalıştırın
 npm start
 ```
+
+## Ortam değişkenleri
+
+| Değişken | Açıklama |
+|---|---|
+| `SESSION_SECRET` | Oturum imzası için uzun rastgele anahtar (üretimde zorunlu) |
+| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` | İlk kurulumda oluşturulan süper admin |
+| `DATA_DIR` / `DB_PATH` | SQLite dosya konumu (varsayılan `./data/apart.db`) |
+| `COOKIE_SECURE` | HTTPS arkasında `1` yapın |
+| `PDF_FONT` | Türkçe karakterli PDF font yolu (opsiyonel) |
+
+> **İlk süper admin:** kullanıcı adı `superadmin`, şifre `SUPER_ADMIN_PASSWORD` (varsayılan `Polimersoft.2587`). İlk girişten sonra değiştirin.
+> Demo işletme: kullanıcı adı `admin`, şifre `admin`.
+
+## Dokploy / Docker
+
+`Dockerfile` üretim için hazırdır. Kalıcı veri için **`/app/data`** dizinine bir **Persistent Volume** bağlayın. Aksi hâlde konteyner yeniden oluşturulduğunda SQLite dosyası silinir.
+
+Dokploy uygulama ayarları:
+
+- Build: Dockerfile
+- Port: `3000`
+- Volume: `/app/data`
+- Ortam: `NODE_ENV=production`, `SESSION_SECRET=...`, `COOKIE_SECURE=1`
+
+## Güvenlik notları
+
+- Tüm veri sorguları oturumdaki `property_id` ile filtrelenir; istemciden gelen `userId` yok sayılır.
+- Süper admin hariç, lisans süresi dolmuş hesaplarda veri API'leri `403` döner.
+- İşletme askıya alındığında giriş ve veri erişimi engellenir.

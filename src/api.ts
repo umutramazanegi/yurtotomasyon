@@ -1,4 +1,35 @@
+import type {
+  SessionData,
+  SiteSettings,
+  PlanDef,
+  SuperProperty,
+  TeamUser,
+} from './types';
+
 export const API_URL = '/api';
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    const err: any = new Error(data?.message || data?.error || `İstek başarısız (${res.status})`);
+    err.status = res.status;
+    err.code = data?.error;
+    err.payload = data;
+    throw err;
+  }
+  return data as T;
+}
 
 const safeJson = async (res: Response, fallback: any = []) => {
   if (!res.ok) return fallback;
@@ -11,101 +42,132 @@ const safeJson = async (res: Response, fallback: any = []) => {
   }
 };
 
-export const fetchAllData = async (userId?: string) => {
-  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
-  const [
-    studentsRes,
-    roomsRes,
-    studentLogsRes,
-    mealMenuRes,
-    mealLogsRes,
-    paymentsRes,
-    issuesRes,
-    expensesRes,
-    usersRes,
-    settingsRes
-  ] = await Promise.all([
-    fetch(`${API_URL}/students${query}`),
-    fetch(`${API_URL}/rooms${query}`),
-    fetch(`${API_URL}/student-logs${query}`),
-    fetch(`${API_URL}/meal-menu${query}`),
-    fetch(`${API_URL}/meal-logs${query}`),
-    fetch(`${API_URL}/payments${query}`),
-    fetch(`${API_URL}/issues${query}`),
-    fetch(`${API_URL}/expenses${query}`),
-    fetch(`${API_URL}/users`),
-    fetch(`${API_URL}/settings`)
-  ]);
+/* ------------------------------- auth ------------------------------- */
 
+export const login = (identifier: string, password: string) =>
+  jsonFetch<SessionData>(`${API_URL}/auth/login`, { method: 'POST', body: JSON.stringify({ identifier, password }) });
+
+export const register = (payload: {
+  businessName: string;
+  email: string;
+  username: string;
+  password: string;
+  phone?: string;
+  city?: string;
+  kvkkAccepted: boolean;
+}) => jsonFetch<SessionData>(`${API_URL}/auth/register`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const logout = () => jsonFetch<{ success: boolean }>(`${API_URL}/auth/logout`, { method: 'POST' });
+
+export const me = async (): Promise<SessionData | null> => {
+  try {
+    return await jsonFetch<SessionData>(`${API_URL}/auth/me`);
+  } catch {
+    return null;
+  }
+};
+
+/* --------------------------- public site --------------------------- */
+
+export const getSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/site-settings`);
+export const getPlans = () => jsonFetch<PlanDef[]>(`${API_URL}/plans`);
+
+/* --------------------------- tenant data --------------------------- */
+
+const RESOURCES = [
+  'students',
+  'rooms',
+  'beds',
+  'student-logs',
+  'meal-menu',
+  'meal-logs',
+  'payments',
+  'issues',
+  'expenses',
+  'contracts',
+  'assets',
+  'maintenance-requests',
+  'leave-requests',
+  'announcements',
+] as const;
+
+export const fetchAllData = async () => {
+  const results = await Promise.all(
+    RESOURCES.map((r) => fetch(`${API_URL}/${r}`, { credentials: 'same-origin' }).then((x) => safeJson(x, [])))
+  );
+  const [students, rooms, beds, studentLogs, mealMenu, mealLogs, payments, issues, expenses, contracts, assets, maintenance, leaves, announcements] = results;
+  const [settings, team] = await Promise.all([
+    fetch(`${API_URL}/settings`, { credentials: 'same-origin' }).then((x) => safeJson(x, {})),
+    fetch(`${API_URL}/team`, { credentials: 'same-origin' }).then((x) => safeJson(x, [])),
+  ]);
   return {
-    students: await safeJson(studentsRes, []),
-    rooms: await safeJson(roomsRes, []),
-    studentLogs: await safeJson(studentLogsRes, []),
-    mealMenu: await safeJson(mealMenuRes, []),
-    mealLogs: await safeJson(mealLogsRes, []),
-    payments: await safeJson(paymentsRes, []),
-    issues: await safeJson(issuesRes, []),
-    expenses: await safeJson(expensesRes, []),
-    users: await safeJson(usersRes, []),
-    settings: await safeJson(settingsRes, {})
+    students,
+    rooms,
+    beds,
+    studentLogs,
+    mealMenu,
+    mealLogs,
+    payments,
+    issues,
+    expenses,
+    contracts,
+    assets,
+    maintenance,
+    leaves,
+    announcements,
+    settings,
+    users: team,
   };
 };
 
-export const createItem = async (endpoint: string, data: any, userId?: string) => {
-  const payload = { ...data };
-  if (userId && !payload.userId) {
-    payload.userId = userId;
-  }
-  const res = await fetch(`${API_URL}/${endpoint}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  return res.json();
-};
+export const createItem = (endpoint: string, data: any) =>
+  jsonFetch(`${API_URL}/${endpoint}`, { method: 'POST', body: JSON.stringify(data) });
 
-export const updateItem = async (endpoint: string, id: string, data: any) => {
-  const res = await fetch(`${API_URL}/${endpoint}/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
-  });
-  return res.json();
-};
+export const updateItem = (endpoint: string, id: string, data: any) =>
+  jsonFetch(`${API_URL}/${endpoint}/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 
-export const deleteItem = async (endpoint: string, id: string) => {
-  const res = await fetch(`${API_URL}/${endpoint}/${id}`, {
-    method: 'DELETE'
-  });
-  return res.json();
-};
+export const deleteItem = (endpoint: string, id: string) =>
+  jsonFetch(`${API_URL}/${endpoint}/${id}`, { method: 'DELETE' });
 
-export const fetchDatabaseStats = async () => {
-  const res = await fetch(`${API_URL}/database-stats`);
-  return res.json();
-};
+export const saveSetting = (keyName: string, value: any) =>
+  jsonFetch(`${API_URL}/settings`, { method: 'POST', body: JSON.stringify({ keyName, value }) });
 
-export const exportSqlBackup = async (userId?: string, role?: string): Promise<string> => {
-  const params = new URLSearchParams();
-  if (userId) params.append('userId', userId);
-  if (role) params.append('role', role);
-  const queryString = params.toString() ? `?${params.toString()}` : '';
-  const res = await fetch(`${API_URL}/export-sql${queryString}`);
-  if (!res.ok) {
-    throw new Error('MSSQL yedeği oluşturulurken sunucu hatası gerçekleşti.');
-  }
-  return await res.text();
-};
+/* ------------------------------- team ------------------------------- */
 
-export const importSqlBackup = async (sqlScript: string) => {
-  const res = await fetch(`${API_URL}/import-sql`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sqlScript })
-  });
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    throw new Error(data.error || 'MSSQL yedeği yüklenemedi.');
-  }
-  return data;
-};
+export const fetchTeam = () => jsonFetch<TeamUser[]>(`${API_URL}/team`);
+export const createTeamMember = (data: any) => jsonFetch<TeamUser>(`${API_URL}/team`, { method: 'POST', body: JSON.stringify(data) });
+export const updateTeamMember = (id: number, data: any) => jsonFetch<TeamUser>(`${API_URL}/team/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+export const deleteTeamMember = (id: number) => jsonFetch(`${API_URL}/team/${id}`, { method: 'DELETE' });
+
+/* ---------------------------- super admin ---------------------------- */
+
+export const superProperties = () => jsonFetch<SuperProperty[]>(`${API_URL}/super/properties`);
+export const superCreateProperty = (data: any) => jsonFetch(`${API_URL}/super/properties`, { method: 'POST', body: JSON.stringify(data) });
+export const superUpdateProperty = (id: number, data: any) => jsonFetch(`${API_URL}/super/properties/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+export const superSetStatus = (id: number, status: 'active' | 'suspended') =>
+  jsonFetch(`${API_URL}/super/properties/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
+export const superExtendLicense = (id: number, plan: string, days?: number, note?: string) =>
+  jsonFetch(`${API_URL}/super/properties/${id}/license`, { method: 'POST', body: JSON.stringify({ plan, days, note }) });
+export const superSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/super/site-settings`);
+export const superSaveSiteSettings = (data: Partial<SiteSettings>) =>
+  jsonFetch(`${API_URL}/super/site-settings`, { method: 'PUT', body: JSON.stringify(data) });
+export const superPropertyUsers = (id: number) => jsonFetch<TeamUser[]>(`${API_URL}/super/properties/${id}/users`);
+
+/* ------------------------------- pdf ------------------------------- */
+
+export const contractPdfUrl = (id: string) => `${API_URL}/contracts/${id}/pdf`;
+export const receiptPdfUrl = (id: string) => `${API_URL}/payments/${id}/receipt`;
+
+export async function downloadPdf(url: string, filename: string) {
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error('PDF oluşturulamadı');
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  const obj = URL.createObjectURL(blob);
+  a.href = obj;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(obj);
+}

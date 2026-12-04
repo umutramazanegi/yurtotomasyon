@@ -1,31 +1,49 @@
+export type Role = 'super_admin' | 'manager' | 'accounting' | 'reception' | 'technical';
+
 export interface Student {
   id: string;
-  userId?: string;
+  property_id?: number;
   tcNo: string;
   name: string;
   surname: string;
   phone: string;
   email: string;
   roomNumber: string;
+  bedNo?: number;
+  registrationDate?: string;
+  checkInDate?: string;
+  checkOutDate?: string;
+  bloodType?: string;
   guardianName: string;
   guardianPhone: string;
+  emergencyName?: string;
+  emergencyPhone?: string;
   balance: number;
   status: 'Aktif' | 'Pasif';
+  university?: string;
+  department?: string;
+  healthNotes?: string;
+  address?: string;
+  notes?: string;
 }
 
 export interface StudentLog {
   id: string;
-  userId?: string;
+  property_id?: number;
   studentId: string;
   studentName: string;
-  timestamp: string;
+  time?: string;
+  date?: string;
+  timestamp?: string;
   type: 'giriş' | 'çıkış';
+  isLate?: boolean;
   notes?: string;
+  note?: string;
 }
 
 export interface Room {
   id: string;
-  userId?: string;
+  property_id?: number;
   roomNumber: string;
   capacity: number;
   currentCount: number;
@@ -36,9 +54,18 @@ export interface Room {
   status: 'Mevcut' | 'Dolu' | 'Bakımda';
 }
 
+export interface Bed {
+  id: string;
+  property_id?: number;
+  room_id: string;
+  roomNumber: string;
+  bedNo: number;
+  status: 'empty' | 'occupied' | 'reserved';
+}
+
 export interface MealMenu {
   id: string;
-  userId?: string;
+  property_id?: number;
   date: string;
   dayName: string;
   soup: string;
@@ -50,27 +77,33 @@ export interface MealMenu {
 
 export interface MealLog {
   id: string;
-  userId?: string;
+  property_id?: number;
   studentId: string;
   studentName: string;
-  timestamp: string;
-  mealType: 'Sabah' | 'Öğle' | 'Akşam';
+  timestamp?: string;
+  time?: string;
+  date?: string;
+  mealType?: 'Sabah' | 'Öğle' | 'Akşam';
+  type?: string;
 }
 
 export interface Payment {
   id: string;
-  userId?: string;
+  property_id?: number;
   studentId: string;
   studentName: string;
   amount: number;
   date: string;
+  dueDate?: string;
   status: 'Ödendi' | 'Bekliyor' | 'Gecikti';
   month: string;
+  type?: string;
+  receiptNo?: string;
 }
 
 export interface Issue {
   id: string;
-  userId?: string;
+  property_id?: number;
   studentId: string;
   studentName: string;
   roomNumber: string;
@@ -80,6 +113,168 @@ export interface Issue {
   status: 'Yeni' | 'İşlemde' | 'Çözüldü';
   date: string;
   comment?: string;
+  priority?: string;
+}
+
+export interface Contract {
+  id: string;
+  property_id?: number;
+  studentId: string;
+  studentName: string;
+  startDate: string;
+  endDate: string;
+  amount: number;
+  deposit: number;
+  terms?: string;
+  status: 'Aktif' | 'Sona Erdi' | 'İptal';
+  createdAt?: string;
+}
+
+export interface Expense {
+  id: string;
+  property_id?: number;
+  category: 'Elektrik' | 'Su' | 'Doğalgaz' | 'Personel' | 'Temizlik' | 'Yemekhane' | 'Diğer';
+  title: string;
+  amount: number;
+  date: string;
+  notes?: string;
+}
+
+export interface Asset {
+  id: string;
+  property_id?: number;
+  roomNumber: string;
+  name: string;
+  category: string;
+  quantity: number;
+  condition: string;
+  assignedTo?: string;
+  date?: string;
+  notes?: string;
+}
+
+export interface MaintenanceRequest {
+  id: string;
+  property_id?: number;
+  roomNumber: string;
+  title: string;
+  description: string;
+  category: string;
+  priority: 'Düşük' | 'Normal' | 'Yüksek';
+  status: 'Yeni' | 'İşlemde' | 'Çözüldü';
+  assignedTo?: string;
+  reportedBy?: string;
+  date?: string;
+  resolvedAt?: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  property_id?: number;
+  studentId: string;
+  studentName: string;
+  type: string;
+  startDate: string;
+  endDate: string;
+  reason?: string;
+  status: 'Bekliyor' | 'Onaylandı' | 'Reddedildi';
+  approvedBy?: string;
+  createdAt?: string;
+}
+
+export interface Announcement {
+  id: string;
+  property_id?: number;
+  title: string;
+  content: string;
+  date: string;
+  active: boolean;
+}
+
+export interface TeamUser {
+  id: number;
+  username: string;
+  email?: string;
+  fullName: string;
+  role: Role;
+  status: string;
+  createdAt: string;
+  password?: string;
+}
+
+export interface AppUser {
+  id: number | string;
+  username: string;
+  email?: string;
+  fullName: string;
+  role: Role | 'Admin' | 'Personel';
+  property_id?: number | null;
+  createdAt?: string;
+  status?: string;
+  password?: string;
+}
+
+export interface LicenseSummary {
+  id?: number;
+  plan: string;
+  planName: string;
+  startDate: string | null;
+  endDate: string | null;
+  maxBeds: number;
+  maxBranches: number;
+  daysRemaining: number;
+  expired: boolean;
+}
+
+export interface Property {
+  id: number;
+  name: string;
+  code: string;
+  email: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  logoUrl?: string;
+  status: 'active' | 'suspended';
+  createdAt: string;
+}
+
+export interface SuperProperty extends Property {
+  license: LicenseSummary;
+  students: number;
+  rooms: number;
+  bedCapacity: number;
+  occupiedBeds: number;
+}
+
+export interface SessionData {
+  user: AppUser;
+  property: Property | null;
+  license: LicenseSummary | null;
+}
+
+export interface SiteSettings {
+  siteName: string;
+  siteSubtitle: string;
+  whatsapp: string;
+  email: string;
+  phone: string;
+  address: string;
+  workingHours: string;
+  about: string;
+  kvkk_text: string;
+  cookie_policy_text: string;
+  privacy_policy_text: string;
+  terms_text: string;
+  [key: string]: string;
+}
+
+export interface PlanDef {
+  key: string;
+  name: string;
+  days: number;
+  maxBeds: number;
+  maxBranches: number;
 }
 
 export interface LicenseInfo {
@@ -89,53 +284,3 @@ export interface LicenseInfo {
   expiresAt: string;
   isValid: boolean;
 }
-
-export interface AppUser {
-  id: string;
-  username: string;
-  fullName: string;
-  role: 'Admin' | 'Personel';
-  createdAt: string;
-  licenseExpiresAt?: string;
-  storageQuotaMB?: number; // 0 or undefined = Sınırsız (Unlimited)
-  password?: string;
-}
-
-export interface TableStorageStat {
-  tableName: string;
-  rowCount: number;
-  sizeKB: number;
-  sizeMB: number;
-}
-
-export interface UserStorageStat {
-  userId: string;
-  username: string;
-  fullName: string;
-  role: string;
-  usedKB: number;
-  usedMB: number;
-  quotaMB: number; // 0 means Unlimited
-  percentage: number;
-}
-
-export interface DatabaseStorageOverview {
-  totalSizeMB: number;
-  totalSizeKB: number;
-  unallocatedSpaceMB: number;
-  reservedSpaceMB: number;
-  tables: TableStorageStat[];
-  userStats: UserStorageStat[];
-}
-
-export interface Expense {
-  id: string;
-  userId?: string;
-  category: 'Elektrik' | 'Su' | 'Doğalgaz' | 'Personel' | 'Temizlik' | 'Yemekhane' | 'Diğer';
-  title: string;
-  amount: number;
-  date: string;
-  notes?: string;
-}
-
-

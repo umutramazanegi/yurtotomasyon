@@ -103,6 +103,16 @@ export default function LoginPage({
           </div>
         </div>
 
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => navigate('/forgot-password')}
+            className="text-xs font-semibold text-navy-100/60 underline-offset-4 hover:text-brand-300 hover:underline"
+          >
+            Şifremi unuttum
+          </button>
+        </div>
+
         <Captcha resetSignal={captchaKey} onChange={(v) => setCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />
 
         {error && (

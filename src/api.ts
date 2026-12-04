@@ -94,6 +94,18 @@ export const resendOtp = (identifier: string) =>
     body: JSON.stringify({ identifier }),
   });
 
+export const forgotPassword = (identifier: string, captcha?: CaptchaPayload) =>
+  jsonFetch<{ ok: boolean; cooldown: number; message: string }>(`${API_URL}/auth/forgot-password`, {
+    method: 'POST',
+    body: JSON.stringify({ identifier, ...(captcha || {}) }),
+  });
+
+export const resetPassword = (identifier: string, code: string, password: string) =>
+  jsonFetch<{ ok: boolean; message: string }>(`${API_URL}/auth/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ identifier, code, password }),
+  });
+
 export const submitContact = (payload: { name: string; email: string; message: string } & CaptchaPayload) =>
   jsonFetch<{ ok: boolean; message: string }>(`${API_URL}/contact`, {
     method: 'POST',

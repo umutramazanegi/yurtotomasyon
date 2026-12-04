@@ -9,6 +9,7 @@ import Landing, { waLink } from './Landing';
 import LoginPage from './LoginPage';
 import RegisterPage from './RegisterPage';
 import VerifyEmailPage from './VerifyEmailPage';
+import ForgotPasswordPage from './ForgotPasswordPage';
 import LegalPage from './LegalPage';
 
 const LEGAL_PATHS = ['/kvkk', '/cerez-politikasi', '/gizlilik-politikasi', '/kullanim-kosullari'];
@@ -31,6 +32,9 @@ export default function PublicApp({
 
   if (path === '/verify') {
     return <VerifyEmailPage navigate={navigate} onSession={onSession} />;
+  }
+  if (path === '/forgot-password') {
+    return <ForgotPasswordPage navigate={navigate} />;
   }
   const isAuth = path === '/login' || path === '/register' || path === '/super-admin';
   if (isAuth) {

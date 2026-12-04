@@ -621,14 +621,14 @@ async function sendMail(to: string, subject: string, html: string): Promise<{ se
   return { sent: true };
 }
 
-async function sendOtpEmail(email: string, code: string): Promise<{ sent: boolean; dev?: boolean }> {
-  const result = await sendMail(
-    email,
-    'Polimersoft · E-posta doğrulama kodunuz',
-    otpEmailHtml(code)
-  );
+async function sendCodeEmail(email: string, subject: string, code: string): Promise<{ sent: boolean; dev?: boolean }> {
+  const result = await sendMail(email, subject, otpEmailHtml(code));
   if (result.dev) console.log(`[mail:dev] OTP for ${email}: ${code}`);
   return result;
+}
+
+async function sendOtpEmail(email: string, code: string): Promise<{ sent: boolean; dev?: boolean }> {
+  return sendCodeEmail(email, 'Polimersoft · E-posta doğrulama kodunuz', code);
 }
 
 /* CAPTCHA provider resolution */
@@ -893,6 +893,14 @@ async function startServer() {
     message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla kod isteği. Lütfen daha sonra tekrar deneyin.' },
     keyGenerator: (req) => `${req.ip}|${String((req.body as any)?.identifier || '').toLowerCase()}`,
   });
+  const forgotLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla şifre sıfırlama isteği. Lütfen sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}|${String((req.body as any)?.identifier || '').toLowerCase()}`,
+  });
   const contactLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
@@ -1123,6 +1131,61 @@ async function startServer() {
     const verified = activateOnVerify(user);
     setSession(res, verified);
     res.json(mePayload(verified));
+  });
+
+  app.post('/api/auth/forgot-password', forgotLimiter, async (req, res) => {
+    if (!(await verifyCaptcha(req))) {
+      return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz veya süresi dolmuş.' });
+    }
+    const identifier = String((req.body || {}).identifier || '').trim();
+    if (!identifier) return res.status(400).json({ error: 'Eksik bilgi', message: 'E-posta veya kullanıcı adı gerekli.' });
+    const user = findByIdentifier(identifier) as any;
+    // Generic response to prevent account enumeration.
+    if (user && user.status !== 'disabled' && user.email) {
+      const last = user.otp_last_sent_at ? new Date(user.otp_last_sent_at).getTime() : 0;
+      if (Date.now() - last >= 60_000) {
+        const { code } = issueOtp(user);
+        try {
+          await sendCodeEmail(user.email, 'Polimersoft · Şifre sıfırlama kodunuz', code);
+        } catch (e) {
+          console.error('[mail] reset send failed:', (e as Error).message);
+        }
+      }
+    }
+    res.json({ ok: true, cooldown: 60, message: 'Kayıtlı e-posta adresinize sıfırlama kodu gönderildi (varsa).' });
+  });
+
+  app.post('/api/auth/reset-password', otpLimiter, (req, res) => {
+    const { identifier, code, password } = req.body || {};
+    if (!identifier || !code || !password) return res.status(400).json({ error: 'Eksik bilgi', message: 'E-posta, kod ve yeni şifre gerekli.' });
+    if (String(password).length < 8) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 8 karakter olmalı.' });
+    const user = findByIdentifier(String(identifier)) as any;
+    if (!user || !user.otp_hash || !user.otp_expires_at) {
+      return res.status(400).json({ error: 'INVALID_OTP', message: 'Kod geçersiz veya süresi dolmuş.' });
+    }
+    if (new Date(user.otp_expires_at).getTime() < Date.now()) {
+      db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+      return res.status(400).json({ error: 'OTP_EXPIRED', message: 'Kodun süresi doldu. Lütfen yeni kod isteyin.' });
+    }
+    const attempts = Number(user.otp_attempts || 0);
+    if (attempts >= 5) {
+      db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+      return res.status(429).json({ error: 'OTP_LOCKED', message: 'Çok fazla hatalı deneme. Lütfen yeni kod isteyin.' });
+    }
+    if (!verifyOtpHash(String(code), user.otp_hash)) {
+      db.prepare('UPDATE Users SET otp_attempts = otp_attempts + 1 WHERE id = ?').run(user.id);
+      const left = 5 - (attempts + 1);
+      if (left <= 0) {
+        db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+        return res.status(429).json({ error: 'OTP_LOCKED', message: 'Çok fazla hatalı deneme. Lütfen yeni kod isteyin.' });
+      }
+      return res.status(400).json({ error: 'INVALID_OTP', message: `Kod hatalı. Kalan deneme: ${left}.` });
+    }
+    db.prepare('UPDATE Users SET password_hash = ?, otp_hash = NULL, otp_attempts = 0, otp_expires_at = NULL WHERE id = ?').run(
+      hashPassword(String(password)),
+      user.id
+    );
+    res.json({ ok: true, message: 'Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz.' });
   });
 
   app.post('/api/auth/logout', (_req, res) => {

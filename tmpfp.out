@@ -1,0 +1,7 @@
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+[db] SQLite hazır: D:\AI_Video\apart-saas\tmpfp\apart.db
+Polimersoft server http://localhost:3990 (captcha=builtin)
+[mail:dev] SMTP yapılandırılmamış. To=fp@test.com Subject=Polimersoft · E-posta doğrulama kodunuz
+[mail:dev] OTP for fp@test.com: 906940
+[mail:dev] SMTP yapılandırılmamış. To=fp@test.com Subject=Polimersoft · Şifre sıfırlama kodunuz
+[mail:dev] OTP for fp@test.com: 862810

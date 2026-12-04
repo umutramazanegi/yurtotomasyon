@@ -398,7 +398,11 @@ if ((db.prepare('SELECT COUNT(*) c FROM Users').get() as any).c === 0) {
   db.prepare(
     'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)'
   ).run(null, SUPER_ADMIN_EMAIL, 'superadmin', 'Polimersoft Süper Admin', 'super_admin', hashPassword(SUPER_ADMIN_PASSWORD), 'active', now);
+}
 
+// Demo tenant is opt-in only (SEED_DEMO=1); production installs start clean.
+if (process.env.SEED_DEMO === '1' && (db.prepare('SELECT COUNT(*) c FROM Properties').get() as any).c === 0) {
+  const now = new Date().toISOString();
   const demoProp = createProperty({
     name: 'Polimersoft Demo Yurdu',
     email: 'demo@polimersoft.com',

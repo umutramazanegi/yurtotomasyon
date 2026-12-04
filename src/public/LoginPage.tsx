@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Lock, Loader2, LogIn, User } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Lock, Loader2, LogIn, User, ShieldAlert } from 'lucide-react';
 import AuthLayout from './AuthLayout';
+import Captcha from '../components/Captcha';
 import { useI18n } from '../i18n';
 import { login } from '../api';
 import type { SessionData } from '../types';
@@ -18,6 +19,8 @@ export default function LoginPage({
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captcha, setCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,10 +31,16 @@ export default function LoginPage({
     }
     setLoading(true);
     try {
-      const session = await login(identifier.trim(), password);
+      const session = await login(identifier.trim(), password, captcha);
       onSession(session);
     } catch (err: any) {
+      if (err?.code === 'EMAIL_NOT_VERIFIED') {
+        sessionStorage.setItem('pending_verify_email', err?.payload?.identifier || identifier.trim());
+        navigate('/verify');
+        return;
+      }
       setError(err.message || 'Giriş yapılamadı.');
+      setCaptchaKey((k) => k + 1);
     } finally {
       setLoading(false);
     }
@@ -94,6 +103,8 @@ export default function LoginPage({
           </div>
         </div>
 
+        <Captcha resetSignal={captchaKey} onChange={(v) => setCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />
+
         {error && (
           <div className="flex items-start gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -109,6 +120,9 @@ export default function LoginPage({
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
           {t('auth.loginBtn')}
         </button>
+        <p className="flex items-center justify-center gap-1.5 text-[11px] text-navy-100/40">
+          <ShieldAlert className="h-3.5 w-3.5" /> Brute-force ve bot koruması etkin.
+        </p>
       </form>
     </AuthLayout>
   );

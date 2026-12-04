@@ -6,6 +6,8 @@ import {
   Megaphone, Utensils, Smartphone, Eye,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import Captcha from '../components/Captcha';
+import { submitContact } from '../api';
 import type { PlanDef, SiteSettings } from '../types';
 
 interface LandingProps {
@@ -49,6 +51,32 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
   ];
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [contactForm, setContactForm] = useState({ name: '', email: '', message: '' });
+  const [contactCaptcha, setContactCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
+  const [contactCaptchaKey, setContactCaptchaKey] = useState(0);
+  const [contactState, setContactState] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [contactLoading, setContactLoading] = useState(false);
+
+  const submitContactForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactState(null);
+    if (!contactForm.name || !contactForm.email || !contactForm.message) {
+      setContactState({ kind: 'err', text: 'Lütfen tüm alanları doldurun.' });
+      return;
+    }
+    setContactLoading(true);
+    try {
+      const res = await submitContact({ ...contactForm, ...contactCaptcha });
+      setContactState({ kind: 'ok', text: res.message || 'Mesajınız alındı.' });
+      setContactForm({ name: '', email: '', message: '' });
+      setContactCaptchaKey((k) => k + 1);
+    } catch (err: any) {
+      setContactState({ kind: 'err', text: err.message || 'Mesaj gönderilemedi.' });
+      setContactCaptchaKey((k) => k + 1);
+    } finally {
+      setContactLoading(false);
+    }
+  };
 
   const beds = [
     'occ', 'occ', 'empty', 'res', 'occ', 'empty',
@@ -453,6 +481,50 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
             >
               <MessageCircle className="h-4 w-4" /> {t('contact.whatsapp')}
             </a>
+
+            <form onSubmit={submitContactForm} className="mt-7 space-y-3 border-t border-navy-900/10 pt-6">
+              <p className="text-sm font-bold text-navy-900">Bize yazın</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  required
+                  value={contactForm.name}
+                  onChange={(e) => setContactForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="Adınız"
+                  className="w-full rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm text-navy-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
+                />
+                <input
+                  required
+                  type="email"
+                  value={contactForm.email}
+                  onChange={(e) => setContactForm((f) => ({ ...f, email: e.target.value }))}
+                  placeholder="E-posta"
+                  className="w-full rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm text-navy-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
+                />
+              </div>
+              <textarea
+                required
+                rows={3}
+                value={contactForm.message}
+                onChange={(e) => setContactForm((f) => ({ ...f, message: e.target.value }))}
+                placeholder="Mesajınız"
+                className="w-full rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm text-navy-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
+              />
+              <div className="rounded-xl border border-navy-900/10 bg-paper/60 p-3 [&_label]:text-navy-500 [&_input]:border-navy-900/15 [&_input]:bg-white [&_input]:text-navy-900 [&_input]:placeholder-navy-400">
+                <Captcha resetSignal={contactCaptchaKey} onChange={(v) => setContactCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />
+              </div>
+              {contactState && (
+                <p className={`rounded-xl px-3 py-2 text-xs font-medium ${contactState.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                  {contactState.text}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={contactLoading}
+                className="w-full rounded-xl bg-navy-900 py-3 text-sm font-bold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+              >
+                {contactLoading ? 'Gönderiliyor…' : 'Mesajı gönder'}
+              </button>
+            </form>
           </div>
         </div>
       </section>

@@ -7,21 +7,40 @@ import Database from 'better-sqlite3';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import PDFDocument from 'pdfkit';
+import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
 /* =========================================================================
- *  POLIMERSOFT APART & YURT YONETIMI - Multi-tenant SQLite backend
+ *  POLIMERSOFT APART & YURT YONETIMI - Hardened multi-tenant SQLite backend
+ *  Security model:
+ *   - Tenant identity is taken ONLY from the signed, HttpOnly session cookie.
+ *   - Every tenant query is scoped by property_id on the server.
+ *   - All mutating API calls require same-origin JSON (double CSRF defence).
+ *   - Login/register/reset/contact are CAPTCHA + rate-limited.
+ *   - New accounts must verify a 6-digit e-mail OTP before gaining access.
  * ========================================================================= */
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'apart.db');
-const SESSION_SECRET = process.env.SESSION_SECRET || 'polimersoft-session-secret-change-me';
-const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
+const IS_PROD = process.env.NODE_ENV === 'production';
+const COOKIE_SECURE = process.env.COOKIE_SECURE === '1' || IS_PROD;
+
+const SESSION_SECRET = process.env.SESSION_SECRET || (IS_PROD ? '' : 'dev-insecure-session-secret');
+if (!SESSION_SECRET) {
+  console.error('[FATAL] SESSION_SECRET is not set. Refusing to start in production without a session secret.');
+  process.exit(1);
+}
+if (IS_PROD && SESSION_SECRET.length < 24) {
+  console.error('[FATAL] SESSION_SECRET is too short (min 24 chars) for production.');
+  process.exit(1);
+}
+
 const SUPER_ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || 'Polimersoft.2587';
 const SUPER_ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || 'super@polimersoft.com';
+const APP_URL = process.env.APP_URL || '';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -50,25 +69,68 @@ function daysLeft(endDate: string): number {
   return Math.ceil((end.getTime() - today.getTime()) / 86400000);
 }
 function uid(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+  return `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
 }
 function propCode(): string {
-  return 'PLM-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+  return 'PLM-' + crypto.randomBytes(4).toString('hex').toUpperCase();
 }
+
+/* Strong password hashing with scrypt (N=2^15). Format keeps a version tag. */
+const SCRYPT_OPTS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 function hashPassword(pw: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(pw, salt, 64).toString('hex');
-  return `s1:${salt}:${hash}`;
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(pw, salt, 64, SCRYPT_OPTS);
+  return `s2:${salt.toString('hex')}:${hash.toString('hex')}`;
 }
 function verifyPassword(pw: string, stored: string): boolean {
   try {
-    const [v, salt, hash] = (stored || '').split(':');
-    if (v !== 's1' || !salt || !hash) return false;
-    const test = crypto.scryptSync(pw, salt, 64).toString('hex');
-    return crypto.timingSafeEqual(Buffer.from(test, 'hex'), Buffer.from(hash, 'hex'));
+    const parts = (stored || '').split(':');
+    if (parts[0] === 's2') {
+      const [, saltHex, hashHex] = parts;
+      const test = crypto.scryptSync(pw, Buffer.from(saltHex, 'hex'), 64, SCRYPT_OPTS);
+      return crypto.timingSafeEqual(test, Buffer.from(hashHex, 'hex'));
+    }
+    if (parts[0] === 's1') {
+      const [, salt, hash] = parts;
+      const test = crypto.scryptSync(pw, salt, 64).toString('hex');
+      return crypto.timingSafeEqual(Buffer.from(test, 'hex'), Buffer.from(hash, 'hex'));
+    }
+    return false;
   } catch {
     return false;
   }
+}
+// Constant-cost fallback to avoid user-enumeration timing on login.
+const DUMMY_HASH = hashPassword('polimersoft-dummy-password');
+
+/* 6-digit OTP: hashed at rest, never stored in plain text. */
+function generateOtp(): string {
+  return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+}
+function hashOtp(code: string): string {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(code, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 });
+  return `${salt.toString('hex')}:${hash.toString('hex')}`;
+}
+function verifyOtpHash(code: string, stored: string | null): boolean {
+  try {
+    if (!stored) return false;
+    const [saltHex, hashHex] = stored.split(':');
+    if (!saltHex || !hashHex) return false;
+    const test = crypto.scryptSync(code, Buffer.from(saltHex, 'hex'), 32, { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 });
+    return crypto.timingSafeEqual(test, Buffer.from(hashHex, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+/* Basic input hardening */
+function cleanText(v: unknown, max = 4000): string {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, max);
+}
+function isValidEmail(v: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && v.length <= 254;
 }
 
 /* ------------------------------ Session ------------------------------ */
@@ -81,6 +143,7 @@ interface SessionUser {
   role: string;
   property_id: number | null;
   status: string;
+  email_verified: number;
 }
 
 function signToken(payload: Record<string, unknown>): string {
@@ -106,26 +169,47 @@ function parseCookies(req: express.Request): Record<string, string> {
   const out: Record<string, string> = {};
   (req.headers.cookie || '').split(';').forEach((part) => {
     const idx = part.indexOf('=');
-    if (idx > -1) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (idx > -1) {
+      try {
+        out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        /* ignore malformed */
+      }
+    }
   });
   return out;
 }
-function setSession(res: express.Response, user: SessionUser): void {
-  const token = signToken({ uid: user.id, exp: Date.now() + 1000 * 60 * 60 * 24 * 14 });
-  const flags = ['HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + 60 * 60 * 24 * 14];
+const SESSION_COOKIE = 'yurt_session';
+const CSRF_COOKIE = 'yurt_csrf';
+function cookieFlags(maxAge: number): string[] {
+  const flags = ['HttpOnly', 'Path=/', 'SameSite=Strict', `Max-Age=${maxAge}`];
   if (COOKIE_SECURE) flags.push('Secure');
-  res.setHeader('Set-Cookie', `yurt_session=${token}; ${flags.join('; ')}`);
+  return flags;
+}
+function setSession(res: express.Response, user: SessionUser): string {
+  const maxAge = 60 * 60 * 24 * 14;
+  const token = signToken({ uid: user.id, exp: Date.now() + maxAge * 1000 });
+  const csrf = crypto.randomBytes(24).toString('base64url');
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE}=${token}; ${cookieFlags(maxAge).join('; ')}`,
+    // Readable by JS for the double-submit header, still SameSite=Strict.
+    `${CSRF_COOKIE}=${csrf}; Path=/; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? '; Secure' : ''}`,
+  ]);
+  return csrf;
 }
 function clearSession(res: express.Response): void {
-  res.setHeader('Set-Cookie', 'yurt_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Strict`,
+    `${CSRF_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`,
+  ]);
 }
 function currentUser(req: express.Request): SessionUser | null {
-  const token = parseCookies(req)['yurt_session'];
+  const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
   const data = verifyToken(token);
   if (!data?.uid) return null;
   const user = db.prepare('SELECT * FROM Users WHERE id = ?').get(data.uid) as SessionUser | undefined;
-  if (!user || user.status === 'disabled') return null;
+  if (!user || user.status === 'disabled' || user.status === 'pending') return null;
   return user;
 }
 
@@ -210,21 +294,14 @@ CREATE TABLE IF NOT EXISTS Licenses (
   createdAt TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS SiteSettings (
-  keyName TEXT PRIMARY KEY,
-  value TEXT
-);
-
+CREATE TABLE IF NOT EXISTS SiteSettings ( keyName TEXT PRIMARY KEY, value TEXT );
 CREATE TABLE IF NOT EXISTS Settings (
-  property_id INTEGER NOT NULL,
-  keyName TEXT NOT NULL,
-  value TEXT,
+  property_id INTEGER NOT NULL, keyName TEXT NOT NULL, value TEXT,
   PRIMARY KEY (property_id, keyName)
 );
 
 CREATE TABLE IF NOT EXISTS Students (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   tcNo TEXT, name TEXT, surname TEXT, phone TEXT, email TEXT,
   roomNumber TEXT, bedNo INTEGER,
   registrationDate TEXT, checkInDate TEXT, checkOutDate TEXT,
@@ -233,100 +310,106 @@ CREATE TABLE IF NOT EXISTS Students (
   status TEXT DEFAULT 'Aktif', balance REAL DEFAULT 0,
   university TEXT, department TEXT, healthNotes TEXT, address TEXT, notes TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Rooms (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   roomNumber TEXT, capacity INTEGER, currentCount INTEGER DEFAULT 0,
   block TEXT, floor INTEGER, price REAL, priceType TEXT, status TEXT DEFAULT 'Mevcut'
 );
-
 CREATE TABLE IF NOT EXISTS Beds (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
-  room_id TEXT, roomNumber TEXT, bedNo INTEGER,
-  status TEXT DEFAULT 'empty'
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
+  room_id TEXT, roomNumber TEXT, bedNo INTEGER, status TEXT DEFAULT 'empty'
 );
-
 CREATE TABLE IF NOT EXISTS Contracts (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
-  studentId TEXT, studentName TEXT,
-  startDate TEXT, endDate TEXT, amount REAL, deposit REAL,
-  terms TEXT, status TEXT DEFAULT 'Aktif', createdAt TEXT
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
+  studentId TEXT, studentName TEXT, startDate TEXT, endDate TEXT,
+  amount REAL, deposit REAL, terms TEXT, status TEXT DEFAULT 'Aktif', createdAt TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Payments (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
-  studentId TEXT, studentName TEXT, amount REAL,
-  date TEXT, dueDate TEXT, status TEXT DEFAULT 'Bekliyor',
-  month TEXT, type TEXT, receiptNo TEXT
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
+  studentId TEXT, studentName TEXT, amount REAL, date TEXT, dueDate TEXT,
+  status TEXT DEFAULT 'Bekliyor', month TEXT, type TEXT, receiptNo TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Expenses (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   category TEXT, title TEXT, amount REAL, date TEXT, notes TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Issues (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
-  studentId TEXT, studentName TEXT, roomNumber TEXT,
-  title TEXT, description TEXT, category TEXT,
-  status TEXT DEFAULT 'Yeni', date TEXT, comment TEXT, priority TEXT
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
+  studentId TEXT, studentName TEXT, roomNumber TEXT, title TEXT, description TEXT,
+  category TEXT, status TEXT DEFAULT 'Yeni', date TEXT, comment TEXT, priority TEXT
 );
-
 CREATE TABLE IF NOT EXISTS MaintenanceRequests (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   roomNumber TEXT, title TEXT, description TEXT, category TEXT,
   priority TEXT DEFAULT 'Normal', status TEXT DEFAULT 'Yeni',
   assignedTo TEXT, reportedBy TEXT, date TEXT, resolvedAt TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Assets (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   roomNumber TEXT, name TEXT, category TEXT, quantity INTEGER DEFAULT 1,
   condition TEXT DEFAULT 'Sağlam', assignedTo TEXT, date TEXT, notes TEXT
 );
-
 CREATE TABLE IF NOT EXISTS StudentLogs (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   studentId TEXT, studentName TEXT, type TEXT, time TEXT, date TEXT,
   isLate INTEGER DEFAULT 0, note TEXT
 );
-
 CREATE TABLE IF NOT EXISTS LeaveRequests (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
-  studentId TEXT, studentName TEXT, type TEXT,
-  startDate TEXT, endDate TEXT, reason TEXT,
-  status TEXT DEFAULT 'Bekliyor', approvedBy TEXT, createdAt TEXT
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
+  studentId TEXT, studentName TEXT, type TEXT, startDate TEXT, endDate TEXT,
+  reason TEXT, status TEXT DEFAULT 'Bekliyor', approvedBy TEXT, createdAt TEXT
 );
-
 CREATE TABLE IF NOT EXISTS Announcements (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   title TEXT, content TEXT, date TEXT, active INTEGER DEFAULT 1
 );
-
 CREATE TABLE IF NOT EXISTS MealMenu (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   date TEXT, dayName TEXT, soup TEXT, mainCourse TEXT,
   sideDish TEXT, dessertOrFruit TEXT, active INTEGER DEFAULT 1
 );
-
 CREATE TABLE IF NOT EXISTS MealLogs (
-  id TEXT PRIMARY KEY,
-  property_id INTEGER NOT NULL,
+  id TEXT PRIMARY KEY, property_id INTEGER NOT NULL,
   studentId TEXT, studentName TEXT, time TEXT, type TEXT, date TEXT
 );
+
+CREATE TABLE IF NOT EXISTS CaptchaTokens (
+  jti TEXT PRIMARY KEY, answer TEXT NOT NULL, exp INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ContactMessages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT, email TEXT, message TEXT, ip TEXT, createdAt TEXT
+);
 `);
+
+/* Indexes for tenant-scoped lookups and cleanup */
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_students_prop ON Students(property_id);
+CREATE INDEX IF NOT EXISTS idx_rooms_prop ON Rooms(property_id);
+CREATE INDEX IF NOT EXISTS idx_payments_prop ON Payments(property_id);
+CREATE INDEX IF NOT EXISTS idx_issues_prop ON Issues(property_id);
+CREATE INDEX IF NOT EXISTS idx_announcements_prop ON Announcements(property_id);
+CREATE INDEX IF NOT EXISTS idx_users_prop ON Users(property_id);
+CREATE INDEX IF NOT EXISTS idx_users_email ON Users(email);
+`);
+
+/* Schema migrations (idempotent) */
+function ensureColumn(table: string, column: string, definition: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as any[];
+  if (!cols.some((c) => c.name === column)) {
+    db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  }
+}
+ensureColumn('Users', 'email_verified', 'INTEGER NOT NULL DEFAULT 1');
+ensureColumn('Users', 'otp_hash', 'TEXT');
+ensureColumn('Users', 'otp_expires_at', 'TEXT');
+ensureColumn('Users', 'otp_attempts', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('Users', 'otp_last_sent_at', 'TEXT');
+ensureColumn('Users', 'business_name', 'TEXT');
+ensureColumn('Users', 'business_phone', 'TEXT');
+ensureColumn('Users', 'business_city', 'TEXT');
+ensureColumn('Users', 'failed_count', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('Users', 'locked_until', 'TEXT');
 
 /* ------------------------------ Seed ------------------------------ */
 
@@ -348,6 +431,10 @@ const DEFAULT_SITE_SETTINGS: Record<string, string> = {
     'Veri sorumlusu Polimersoft’tur. Kişisel veriler yalnızca hizmetin sunulması, sözleşmenin ifası ve yasal yükümlülükler için işlenir. Verilere erişim, yetkilendirilmiş personelle sınırlıdır. İşletme hesabınız silindiğinde, yasal saklama yükümlülüğü bulunmayan kayıtlar makul süre içinde silinir. Talepleriniz için info@polimersoft.com adresine yazabilirsiniz.',
   terms_text:
     'Polimersoft hizmetini kullanırken hesap bilgilerinizin doğruluğundan ve gizliliğinden siz sorumlusunuz. Platform, barınma hizmetinin kendisini sunmaz; işletmenizin operasyonunu yönetmesine yardımcı olur. Lisans süresi boyunca hizmete erişim sağlanır. Hizmetin kötüye kullanımı, tersine mühendislik veya üçüncü kişilere yetkisiz erişim sağlanması hâlinde hesap askıya alınabilir.',
+  // SMTP (optional; env overrides these)
+  smtp_host: '', smtp_port: '587', smtp_user: '', smtp_pass: '', smtp_from: 'Polimersoft <info@polimersoft.com>', smtp_secure: '0',
+  // CAPTCHA site keys (secrets should be set via env; stored values supported as fallback)
+  turnstile_site_key: '', recaptcha_site_key: '',
 };
 
 function upsertSiteSetting(key: string, value: string) {
@@ -355,9 +442,17 @@ function upsertSiteSetting(key: string, value: string) {
     'INSERT INTO SiteSettings (keyName, value) VALUES (?, ?) ON CONFLICT(keyName) DO UPDATE SET value = excluded.value'
   ).run(key, value);
 }
+function getSiteSetting(key: string): string | undefined {
+  const row = db.prepare('SELECT value FROM SiteSettings WHERE keyName = ?').get(key) as any;
+  return row?.value;
+}
 
 if ((db.prepare('SELECT COUNT(*) c FROM SiteSettings').get() as any).c === 0) {
   for (const [k, v] of Object.entries(DEFAULT_SITE_SETTINGS)) upsertSiteSetting(k, v);
+}
+// Make sure any newly added default keys exist.
+for (const [k, v] of Object.entries(DEFAULT_SITE_SETTINGS)) {
+  if (getSiteSetting(k) === undefined) upsertSiteSetting(k, v);
 }
 
 function createProperty(input: {
@@ -374,9 +469,7 @@ function createProperty(input: {
   let code = input.code || propCode();
   while (db.prepare('SELECT id FROM Properties WHERE code = ?').get(code)) code = propCode();
   const info = db
-    .prepare(
-      'INSERT INTO Properties (name, code, email, phone, address, city, status, createdAt) VALUES (?,?,?,?,?,?,?,?)'
-    )
+    .prepare('INSERT INTO Properties (name, code, email, phone, address, city, status, createdAt) VALUES (?,?,?,?,?,?,?,?)')
     .run(input.name, code, input.email, input.phone || '', input.address || '', input.city || '', 'active', now);
   const propertyId = Number(info.lastInsertRowid);
   const plan = PLANS[input.plan || 'trial'] || PLANS.trial;
@@ -396,8 +489,8 @@ function createProperty(input: {
 if ((db.prepare('SELECT COUNT(*) c FROM Users').get() as any).c === 0) {
   const now = new Date().toISOString();
   db.prepare(
-    'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)'
-  ).run(null, SUPER_ADMIN_EMAIL, 'superadmin', 'Polimersoft Süper Admin', 'super_admin', hashPassword(SUPER_ADMIN_PASSWORD), 'active', now);
+    'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)'
+  ).run(null, SUPER_ADMIN_EMAIL, 'superadmin', 'Polimersoft Süper Admin', 'super_admin', hashPassword(SUPER_ADMIN_PASSWORD), 'active', 1, now);
 }
 
 // Demo tenant is opt-in only (SEED_DEMO=1); production installs start clean.
@@ -410,10 +503,9 @@ if (process.env.SEED_DEMO === '1' && (db.prepare('SELECT COUNT(*) c FROM Propert
     plan: 'yearly',
   });
   db.prepare(
-    'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)'
-  ).run(demoProp, 'demo@polimersoft.com', 'admin', 'Demo Yurt Müdürü', 'manager', hashPassword('admin'), 'active', now);
+    'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)'
+  ).run(demoProp, 'demo@polimersoft.com', 'admin', 'Demo Yurt Müdürü', 'manager', hashPassword('admin'), 'active', 1, now);
 
-  // Demo rooms
   const rooms = [
     ['r1', demoProp, '101', 4, 2, 'A', 1, 4500, 'Aylık', 'Mevcut'],
     ['r2', demoProp, '102', 4, 1, 'A', 1, 150, 'Günlük', 'Mevcut'],
@@ -451,32 +543,6 @@ if (process.env.SEED_DEMO === '1' && (db.prepare('SELECT COUNT(*) c FROM Propert
     'INSERT INTO Payments (id, property_id, studentId, studentName, amount, date, status, month, dueDate) VALUES (?,?,?,?,?,?,?,?,?)'
   );
   payments.forEach((p) => insPay.run(...(p as any[]), p[5] || todayStr()));
-
-  const insIssue = db.prepare(
-    'INSERT INTO Issues (id, property_id, studentId, studentName, roomNumber, title, description, category, status, date, comment) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
-  );
-  insIssue.run('i1', demoProp, 's1', 'Ahmet Yılmaz', '101', 'Banyo musluğu sızdırıyor', 'Sıcak su musluğu kapatılsa da su sızıyor.', 'Tesisat', 'Yeni', '2026-07-13', '');
-  insIssue.run('i2', demoProp, 's3', 'Can Öztürk', '102', 'İnternet hızı düşük', 'Akşam saatlerinde kopmalar yaşanıyor.', 'İnternet', 'İşlemde', '2026-07-12', '');
-  insIssue.run('i3', demoProp, 's4', 'Emre Kılıç', '204', 'Priz çalışmıyor', 'Masa yanındaki çiftli priz enerji vermiyor.', 'Elektrik', 'Çözüldü', '2026-07-10', 'Kablo bağlantısı sıkıldı.');
-
-  const insExpense = db.prepare('INSERT INTO Expenses (id, property_id, category, title, amount, date, notes) VALUES (?,?,?,?,?,?,?)');
-  insExpense.run('ex1', demoProp, 'Elektrik', 'A Blok elektrik faturası', 3450, '2026-07-10', '');
-  insExpense.run('ex2', demoProp, 'Su', 'Temmuz su gideri', 1280, '2026-07-12', '');
-  insExpense.run('ex3', demoProp, 'Personel', 'Personel maaşları', 24000, '2026-07-01', '');
-
-  const menu = [
-    ['m1', 'Pazartesi', 'Mercimek Çorbası', 'İzmir Köfte', 'Pirinç Pilavı', 'Kemalpaşa Tatlısı'],
-    ['m2', 'Salı', 'Ezogelin Çorbası', 'Tavuk Sote', 'Bulgur Pilavı', 'Mevsim Meyvesi'],
-    ['m3', 'Çarşamba', 'Yayla Çorbası', 'Kuru Fasulye', 'Pirinç Pilavı', 'Cacık'],
-    ['m4', 'Perşembe', 'Domates Çorbası', 'Fırın Makarna', 'Mevsim Salata', 'Sütlaç'],
-    ['m5', 'Cuma', 'Tarhana Çorbası', 'Tas Kebabı', 'Arpa Şehriye Pilavı', 'Revani'],
-    ['m6', 'Cumartesi', 'Şehriye Çorbası', 'Tavuk Şinitzel', 'Patates Püresi', 'Puding'],
-    ['m7', 'Pazar', 'Brokoli Çorbası', 'Sebzeli Güveç', 'Bulgur Pilavı', 'Mevsim Meyvesi'],
-  ];
-  const insMenu = db.prepare(
-    'INSERT INTO MealMenu (id, property_id, date, dayName, soup, mainCourse, sideDish, dessertOrFruit, active) VALUES (?,?,?,?,?,?,?,?,1)'
-  );
-  menu.forEach((m) => insMenu.run(m[0], demoProp, m[1], m[1], m[2], m[3], m[4], m[5]));
 }
 
 console.log('[db] SQLite hazır:', DB_PATH);
@@ -504,6 +570,159 @@ function seedMenuForProperty(propertyId: number): void {
   });
 }
 
+/* ------------------------------ Mail / CAPTCHA ------------------------------ */
+
+function smtpConfig() {
+  const host = process.env.SMTP_HOST || getSiteSetting('smtp_host') || '';
+  const port = Number(process.env.SMTP_PORT || getSiteSetting('smtp_port') || 587);
+  const user = process.env.SMTP_USER || getSiteSetting('smtp_user') || '';
+  const pass = process.env.SMTP_PASS || getSiteSetting('smtp_pass') || '';
+  const from = process.env.SMTP_FROM || getSiteSetting('smtp_from') || 'Polimersoft <info@polimersoft.com>';
+  const secure = (process.env.SMTP_SECURE || getSiteSetting('smtp_secure') || '0') === '1';
+  return { host, port, user, pass, from, secure };
+}
+
+function otpEmailHtml(code: string): string {
+  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,Helvetica,sans-serif;color:#0e1a2b">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;padding:32px 0">
+    <tr><td align="center">
+      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 10px 30px rgba(10,22,40,.08)">
+        <tr><td style="background:#0a1628;padding:26px 32px">
+          <span style="display:inline-block;font-size:20px;font-weight:800;color:#ffffff;letter-spacing:-.02em">Polimersoft</span>
+          <span style="display:block;font-size:10px;letter-spacing:.16em;color:#ffa14a;text-transform:uppercase;margin-top:4px">Apart &amp; Yurt</span>
+        </td></tr>
+        <tr><td style="padding:32px">
+          <h1 style="font-size:20px;margin:0 0 8px">E-posta adresinizi doğrulayın</h1>
+          <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 22px">Polimersoft hesabınızı etkinleştirmek için aşağıdaki 6 haneli doğrulama kodunu girin. Kod 10 dakika geçerlidir.</p>
+          <div style="text-align:center;margin:0 0 22px">
+            <div style="display:inline-block;background:#fff4ea;border:1px solid #ffe0c4;border-radius:12px;padding:18px 28px;font-size:34px;font-weight:800;letter-spacing:.4em;color:#b8540c">${code}</div>
+          </div>
+          <p style="font-size:12px;line-height:1.6;color:#94a3b8;margin:0">Bu kodu siz istemediyseniz bu e-postayı dikkate almayın. Hesabınıza erişim kodla sağlanır; kodu kimseyle paylaşmayın.</p>
+        </td></tr>
+        <tr><td style="padding:18px 32px;background:#f8fafc;border-top:1px solid #eef2f7;font-size:11px;color:#94a3b8">Bu e-posta Polimersoft tarafından otomatik olarak gönderilmiştir.</td></tr>
+      </table>
+    </td></tr>
+  </table></body></html>`;
+}
+
+async function sendMail(to: string, subject: string, html: string): Promise<{ sent: boolean; dev?: boolean }> {
+  const cfg = smtpConfig();
+  if (!cfg.host) {
+    console.log(`[mail:dev] SMTP yapılandırılmamış. To=${to} Subject=${subject}`);
+    return { sent: false, dev: true };
+  }
+  const transport = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
+  });
+  await transport.sendMail({ from: cfg.from, to, subject, html });
+  return { sent: true };
+}
+
+async function sendOtpEmail(email: string, code: string): Promise<{ sent: boolean; dev?: boolean }> {
+  const result = await sendMail(
+    email,
+    'Polimersoft · E-posta doğrulama kodunuz',
+    otpEmailHtml(code)
+  );
+  if (result.dev) console.log(`[mail:dev] OTP for ${email}: ${code}`);
+  return result;
+}
+
+/* CAPTCHA provider resolution */
+function captchaProvider(): 'turnstile' | 'recaptcha' | 'builtin' {
+  const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+  const recaptchaSecret = process.env.RECAPTCHA_SECRET_KEY;
+  const turnstileSite = process.env.TURNSTILE_SITE_KEY || getSiteSetting('turnstile_site_key');
+  const recaptchaSite = process.env.RECAPTCHA_SITE_KEY || getSiteSetting('recaptcha_site_key');
+  if (turnstileSecret && turnstileSite) return 'turnstile';
+  if (recaptchaSecret && recaptchaSite) return 'recaptcha';
+  return 'builtin';
+}
+function captchaSiteKey(): string {
+  const provider = captchaProvider();
+  if (provider === 'turnstile') return process.env.TURNSTILE_SITE_KEY || getSiteSetting('turnstile_site_key') || '';
+  if (provider === 'recaptcha') return process.env.RECAPTCHA_SITE_KEY || getSiteSetting('recaptcha_site_key') || '';
+  return '';
+}
+
+function captchaSvg(a: number, b: number): string {
+  const rnd = (n: number) => Math.floor(Math.random() * n);
+  const noise = Array.from({ length: 6 }, () => {
+    const x1 = rnd(200), y1 = rnd(70), x2 = rnd(200), y2 = rnd(70);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#c7d2e0" stroke-width="1"/>`;
+  }).join('');
+  const rot = (deg: number) => `rotate(${deg} 0 0)`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70" viewBox="0 0 200 70">
+  <rect width="200" height="70" fill="#f4f7fb"/>
+  ${noise}
+  <text x="26" y="46" font-family="Arial" font-size="34" font-weight="700" fill="#0a1628" transform="${rot(-6)}">${a}</text>
+  <text x="72" y="46" font-family="Arial" font-size="30" font-weight="700" fill="#d9660f">+</text>
+  <text x="104" y="46" font-family="Arial" font-size="34" font-weight="700" fill="#0a1628" transform="${rot(5)}">${b}</text>
+  <text x="150" y="46" font-family="Arial" font-size="30" font-weight="700" fill="#d9660f">= ?</text>
+</svg>`;
+}
+
+function issueCaptcha(): { token: string; svg: string } {
+  const a = 1 + Math.floor(Math.random() * 9);
+  const b = 1 + Math.floor(Math.random() * 9);
+  const jti = crypto.randomBytes(16).toString('hex');
+  const exp = Date.now() + 5 * 60 * 1000;
+  db.prepare('INSERT INTO CaptchaTokens (jti, answer, exp) VALUES (?,?,?)').run(jti, String(a + b), exp);
+  // prune expired
+  db.prepare('DELETE FROM CaptchaTokens WHERE exp < ?').run(Date.now());
+  const body = Buffer.from(JSON.stringify({ jti, exp })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return { token: `${body}.${sig}`, svg: captchaSvg(a, b) };
+}
+
+function consumeBuiltinCaptcha(token: string, answer: string): boolean {
+  try {
+    const [body, sig] = String(token || '').split('.');
+    if (!body || !sig) return false;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+    if (expected.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return false;
+    const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!data.jti || !data.exp || data.exp < Date.now()) return false;
+    const row = db.prepare('SELECT answer, exp FROM CaptchaTokens WHERE jti = ?').get(data.jti) as any;
+    if (!row) return false; // single use: missing row = already used or expired
+    db.prepare('DELETE FROM CaptchaTokens WHERE jti = ?').run(data.jti);
+    if (row.exp < Date.now()) return false;
+    return String(answer).trim() === String(row.answer);
+  } catch {
+    return false;
+  }
+}
+
+async function verifyExternalCaptcha(provider: 'turnstile' | 'recaptcha', token: string, ip: string): Promise<boolean> {
+  try {
+    const secret = provider === 'turnstile' ? process.env.TURNSTILE_SECRET_KEY! : process.env.RECAPTCHA_SECRET_KEY!;
+    const url =
+      provider === 'turnstile'
+        ? 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+        : 'https://www.google.com/recaptcha/api/siteverify';
+    const form = new URLSearchParams({ secret, response: token, remoteip: ip });
+    const r = await fetch(url, { method: 'POST', body: form, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    const data: any = await r.json();
+    return !!data.success;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyCaptcha(req: express.Request): Promise<boolean> {
+  const provider = captchaProvider();
+  const body = (req.body || {}) as any;
+  if (provider === 'builtin') {
+    return consumeBuiltinCaptcha(String(body.captchaToken || ''), String(body.captchaAnswer || ''));
+  }
+  const token = String(body.captchaToken || '');
+  if (!token) return false;
+  return verifyExternalCaptcha(provider, token, req.ip || '');
+}
+
 /* ------------------------------ Generic tenancy ------------------------------ */
 
 const TENANT_TABLES: Record<string, { table: string; prefix: string; cols: string[]; beforeCreate?: (req: express.Request, body: any) => void }> = {
@@ -517,7 +736,7 @@ const TENANT_TABLES: Record<string, { table: string; prefix: string; cols: strin
       if (lic.maxBeds > 0) {
         const c = (db.prepare("SELECT COUNT(*) c FROM Students WHERE property_id = ? AND status = 'Aktif'").get(pid) as any).c;
         if (c >= lic.maxBeds) {
-          const err: any = new Error(`Lisans paketiniz en fazla ${lic.maxBeds} yatak destekliyor. Paket yükseltmesi için bizimle iletişime geçin.`);
+          const err: any = new Error(`Lisans paketiniz en fazla ${lic.maxBeds} yatak destekliyor.`);
           err.status = 403;
           err.code = 'BED_LIMIT';
           throw err;
@@ -572,17 +791,119 @@ function toDbValue(v: any): any {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.text({ limit: '50mb' }));
 
-  const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false });
-  app.use('/api/auth/login', authLimiter);
-  app.use('/api/auth/register', authLimiter);
-  app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, max: 3000, standardHeaders: true, legacyHeaders: false }));
+  app.use(
+    helmet({
+      contentSecurityPolicy: IS_PROD
+        ? {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'", 'https://challenges.cloudflare.com', 'https://www.google.com', 'https://www.gstatic.com'],
+              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+              fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+              imgSrc: ["'self'", 'data:'],
+              connectSrc: ["'self'"],
+              frameSrc: ['https://challenges.cloudflare.com', 'https://www.google.com'],
+              frameAncestors: ["'none'"],
+              objectSrc: ["'none'"],
+              baseUri: ["'self'"],
+              formAction: ["'self'"],
+              upgradeInsecureRequests: [],
+            },
+          }
+        : false,
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      crossOriginEmbedderPolicy: false,
+      hsts: IS_PROD ? { maxAge: 15552000, includeSubDomains: true } : false,
+    })
+  );
 
-  /* --------------------- middleware --------------------- */
+  app.use(express.json({ limit: '1mb' }));
+
+  // No-cache for API responses (prevents sensitive data in shared caches)
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  /* --------------------- CSRF / origin guard --------------------- */
+  const allowedOrigins = (): string[] => {
+    const list: string[] = [];
+    if (APP_URL) list.push(APP_URL.replace(/\/$/, ''));
+    return list;
+  };
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    const origin = req.headers.origin;
+    if (origin) {
+      const host = req.headers.host || '';
+      const sameOriginHosts = [`https://${host}`, `http://${host}`, `https://apart.polimersoft.com`];
+      if (![...sameOriginHosts, ...allowedOrigins()].some((o) => o && origin.startsWith(o))) {
+        return res.status(403).json({ error: 'CSRF', message: 'Geçersiz istek kaynağı.' });
+      }
+    }
+    // Require a JSON content-type for body-carrying methods. DELETE has no body;
+    // it is protected by the Origin check above + SameSite=Strict cookie.
+    if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+      const ct = String(req.headers['content-type'] || '');
+      if (!ct.includes('application/json')) {
+        return res.status(415).json({ error: 'UNSUPPORTED_MEDIA_TYPE', message: 'Content-Type application/json olmalıdır.' });
+      }
+    }
+    next();
+  });
+
+  /* --------------------- rate limiters --------------------- */
+  const jsonLimiter = (windowMs: number, limit: number) =>
+    rateLimit({ windowMs, limit, standardHeaders: true, legacyHeaders: false });
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_ATTEMPTS', message: 'Çok fazla başarısız deneme. Lütfen 15 dakika sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}|${String((req.body as any)?.identifier || '').toLowerCase()}`,
+  });
+  const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 8,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla kayıt isteği. Lütfen daha sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}`,
+  });
+  const otpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 12,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_ATTEMPTS', message: 'Çok fazla kod denemesi. Lütfen sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}|${String((req.body as any)?.identifier || '').toLowerCase()}`,
+  });
+  const resendLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla kod isteği. Lütfen daha sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}|${String((req.body as any)?.identifier || '').toLowerCase()}`,
+  });
+  const contactLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla mesaj. Lütfen daha sonra tekrar deneyin.' },
+    keyGenerator: (req) => `${req.ip}`,
+  });
+  app.use('/api/', jsonLimiter(15 * 60 * 1000, 3000));
+
+  /* --------------------- auth middleware --------------------- */
   const requireAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const user = currentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
@@ -599,11 +920,12 @@ async function startServer() {
   const requireTenant = (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const user = currentUser(req);
     if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
+    if (user.email_verified !== 1) return res.status(403).json({ error: 'EMAIL_NOT_VERIFIED' });
     if (!user.property_id) return res.status(403).json({ error: 'NO_PROPERTY' });
     const property = db.prepare('SELECT * FROM Properties WHERE id = ?').get(user.property_id) as any;
     if (!property) return res.status(403).json({ error: 'NO_PROPERTY' });
     if (property.status === 'suspended') {
-      return res.status(403).json({ error: 'SUSPENDED', message: 'Hesabınız askıya alınmış. Lütfen bizimle iletişime geçin.' });
+      return res.status(403).json({ error: 'SUSPENDED', message: 'Hesabınız askıya alınmış.' });
     }
     const lic = licenseInfo(user.property_id);
     if (lic.expired) {
@@ -623,23 +945,79 @@ async function startServer() {
     const property = user.property_id ? (db.prepare('SELECT * FROM Properties WHERE id = ?').get(user.property_id) as any) : null;
     const license = user.property_id ? licenseInfo(user.property_id) : null;
     return {
-      user: { id: user.id, username: user.username, email: user.email, fullName: user.fullName, role: user.role, property_id: user.property_id },
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        property_id: user.property_id,
+        email_verified: user.email_verified === 1,
+      },
       property,
       license,
     };
   };
 
-  /* --------------------- auth --------------------- */
-  app.post('/api/auth/login', (req, res) => {
+  /* --------------------- CAPTCHA endpoints --------------------- */
+  app.get('/api/auth/captcha-config', (_req, res) => {
+    res.json({ provider: captchaProvider(), siteKey: captchaSiteKey() });
+  });
+  app.get('/api/auth/captcha', (_req, res) => {
+    // Always use the built-in math captcha for this endpoint (used when provider === 'builtin').
+    const { token, svg } = issueCaptcha();
+    res.json({ token, svg });
+  });
+
+  /* --------------------- OTP helpers --------------------- */
+  function issueOtp(user: any): { code: string } {
+    const code = generateOtp();
+    const now = new Date();
+    db.prepare(
+      'UPDATE Users SET otp_hash = ?, otp_expires_at = ?, otp_attempts = 0, otp_last_sent_at = ? WHERE id = ?'
+    ).run(hashOtp(code), new Date(now.getTime() + 10 * 60 * 1000).toISOString(), now.toISOString(), user.id);
+    return { code };
+  }
+  function findByIdentifier(identifier: string): any | null {
+    return (
+      (db
+        .prepare('SELECT * FROM Users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1')
+        .get(identifier.trim(), identifier.trim()) as any) || null
+    );
+  }
+
+  function activateOnVerify(user: any): any {
+    let propertyId = user.property_id as number | null;
+    if (!propertyId) {
+      propertyId = createProperty({
+        name: user.business_name || `${user.username} İşletmesi`,
+        email: user.email || '',
+        phone: user.business_phone || '',
+        city: user.business_city || '',
+        plan: 'trial',
+      });
+    }
+    db.prepare("UPDATE Users SET property_id = ?, email_verified = 1, status = 'active', otp_hash = NULL, otp_attempts = 0, otp_expires_at = NULL WHERE id = ?").run(propertyId, user.id);
+    return db.prepare('SELECT * FROM Users WHERE id = ?').get(user.id);
+  }
+
+  /* --------------------- auth routes --------------------- */
+  app.post('/api/auth/login', loginLimiter, async (req, res) => {
+    if (!(await verifyCaptcha(req))) {
+      return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz veya süresi dolmuş. Lütfen tekrar deneyin.' });
+    }
     const { identifier, password } = req.body || {};
     if (!identifier || !password) return res.status(400).json({ error: 'Eksik bilgi', message: 'Kullanıcı adı ve şifre gerekli.' });
-    const user = db
-      .prepare('SELECT * FROM Users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1')
-      .get(String(identifier).trim(), String(identifier).trim()) as any;
-    if (!user || !verifyPassword(String(password), user.password_hash)) {
+    const user = findByIdentifier(String(identifier)) as any;
+    // constant-cost path for non-existent users
+    const ok = user ? verifyPassword(String(password), user.password_hash) : (verifyPassword(String(password), DUMMY_HASH), false);
+    if (!user || !ok) {
       return res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'Kullanıcı adı veya şifre hatalı.' });
     }
     if (user.status === 'disabled') return res.status(403).json({ error: 'DISABLED', message: 'Hesabınız devre dışı.' });
+    if (user.status === 'pending' || user.email_verified !== 1) {
+      return res.status(403).json({ error: 'EMAIL_NOT_VERIFIED', identifier: user.email || user.username, message: 'E-posta adresiniz doğrulanmamış. Lütfen doğrulama kodunu girin.' });
+    }
     if (user.property_id) {
       const prop = db.prepare('SELECT status FROM Properties WHERE id = ?').get(user.property_id) as any;
       if (prop?.status === 'suspended') return res.status(403).json({ error: 'SUSPENDED', message: 'İşletme hesabı askıya alınmış.' });
@@ -648,23 +1026,103 @@ async function startServer() {
     res.json(mePayload(user));
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', registerLimiter, async (req, res) => {
+    if (!(await verifyCaptcha(req))) {
+      return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz veya süresi dolmuş.' });
+    }
     const { businessName, email, username, password, phone, city, kvkkAccepted } = req.body || {};
     if (!businessName || !email || !username || !password) {
       return res.status(400).json({ error: 'Eksik bilgi', message: 'İşletme adı, e-posta, kullanıcı adı ve şifre zorunlu.' });
     }
     if (!kvkkAccepted) return res.status(400).json({ error: 'KVKK', message: 'KVKK aydınlatma metnini onaylamanız gerekli.' });
-    if (String(password).length < 6) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 6 karakter olmalı.' });
-    const exists = db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?) OR lower(email) = lower(?)').get(String(username).trim(), String(email).trim());
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanUser = String(username).trim();
+    if (!isValidEmail(cleanEmail)) return res.status(400).json({ error: 'EMAIL', message: 'Geçerli bir e-posta adresi girin.' });
+    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(cleanUser)) return res.status(400).json({ error: 'USERNAME', message: 'Kullanıcı adı 3-40 karakter olmalı; harf, rakam, nokta, tire kullanın.' });
+    if (String(password).length < 8) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 8 karakter olmalı.' });
+    const exists = db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?) OR lower(email) = lower(?)').get(cleanUser, cleanEmail);
     if (exists) return res.status(409).json({ error: 'EXISTS', message: 'Bu kullanıcı adı veya e-posta zaten kayıtlı.' });
-    const propertyId = createProperty({ name: String(businessName).trim(), email: String(email).trim(), phone, city, plan: 'trial' });
+
     const now = new Date().toISOString();
     const info = db
-      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)')
-      .run(propertyId, String(email).trim(), String(username).trim(), String(businessName).trim() + ' Yöneticisi', 'manager', hashPassword(String(password)), 'active', now);
+      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, business_name, business_phone, business_city, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(
+        null,
+        cleanEmail,
+        cleanUser,
+        cleanText(businessName, 160) + ' Yöneticisi',
+        'manager',
+        hashPassword(String(password)),
+        'pending',
+        0,
+        cleanText(businessName, 160),
+        cleanText(phone, 40),
+        cleanText(city, 80),
+        now
+      );
     const user = db.prepare('SELECT * FROM Users WHERE id = ?').get(Number(info.lastInsertRowid)) as any;
-    setSession(res, user);
-    res.status(201).json(mePayload(user));
+    const { code } = issueOtp(user);
+    try {
+      await sendOtpEmail(cleanEmail, code);
+    } catch (e) {
+      console.error('[mail] OTP send failed:', (e as Error).message);
+    }
+    res.status(201).json({ pending: true, email: cleanEmail, username: cleanUser, message: 'Doğrulama kodu e-posta adresinize gönderildi.' });
+  });
+
+  app.post('/api/auth/resend-otp', resendLimiter, async (req, res) => {
+    const identifier = String((req.body || {}).identifier || '').trim();
+    if (!identifier) return res.status(400).json({ error: 'Eksik bilgi' });
+    const user = findByIdentifier(identifier) as any;
+    // Always act generic to avoid account enumeration.
+    if (!user || user.email_verified === 1) {
+      return res.json({ ok: true, cooldown: 60 });
+    }
+    const last = user.otp_last_sent_at ? new Date(user.otp_last_sent_at).getTime() : 0;
+    const wait = 60_000 - (Date.now() - last);
+    if (wait > 0) return res.status(429).json({ error: 'COOLDOWN', cooldown: Math.ceil(wait / 1000), message: 'Lütfen kodu tekrar istemeden önce bekleyin.' });
+    const { code } = issueOtp(user);
+    try {
+      await sendOtpEmail(user.email, code);
+    } catch (e) {
+      console.error('[mail] OTP resend failed:', (e as Error).message);
+    }
+    res.json({ ok: true, cooldown: 60 });
+  });
+
+  app.post('/api/auth/verify-otp', otpLimiter, (req, res) => {
+    const { identifier, code } = req.body || {};
+    if (!identifier || !code) return res.status(400).json({ error: 'Eksik bilgi', message: 'E-posta ve kod gerekli.' });
+    const user = findByIdentifier(String(identifier)) as any;
+    if (!user) return res.status(400).json({ error: 'INVALID_OTP', message: 'Kod geçersiz veya süresi dolmuş.' });
+    if (user.email_verified === 1) {
+      setSession(res, user);
+      return res.json(mePayload(user));
+    }
+    if (!user.otp_hash || !user.otp_expires_at) {
+      return res.status(400).json({ error: 'INVALID_OTP', message: 'Doğrulama kodu bulunamadı. Lütfen yeni kod isteyin.' });
+    }
+    if (new Date(user.otp_expires_at).getTime() < Date.now()) {
+      db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+      return res.status(400).json({ error: 'OTP_EXPIRED', message: 'Kodun süresi doldu. Lütfen yeni kod isteyin.' });
+    }
+    const attempts = Number(user.otp_attempts || 0);
+    if (attempts >= 5) {
+      db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+      return res.status(429).json({ error: 'OTP_LOCKED', message: 'Çok fazla hatalı deneme. Lütfen yeni kod isteyin.' });
+    }
+    if (!verifyOtpHash(String(code), user.otp_hash)) {
+      db.prepare('UPDATE Users SET otp_attempts = otp_attempts + 1 WHERE id = ?').run(user.id);
+      const left = 5 - (attempts + 1);
+      if (left <= 0) {
+        db.prepare('UPDATE Users SET otp_hash = NULL WHERE id = ?').run(user.id);
+        return res.status(429).json({ error: 'OTP_LOCKED', message: 'Çok fazla hatalı deneme. Lütfen yeni kod isteyin.' });
+      }
+      return res.status(400).json({ error: 'INVALID_OTP', message: `Kod hatalı. Kalan deneme: ${left}.` });
+    }
+    const verified = activateOnVerify(user);
+    setSession(res, verified);
+    res.json(mePayload(verified));
   });
 
   app.post('/api/auth/logout', (_req, res) => {
@@ -688,32 +1146,62 @@ async function startServer() {
   app.get('/api/site-settings', (_req, res) => {
     const rows = db.prepare('SELECT keyName, value FROM SiteSettings').all() as any[];
     const out: Record<string, string> = {};
-    rows.forEach((r) => (out[r.keyName] = r.value));
+    rows.forEach((r) => {
+      // Never expose SMTP secrets or captcha secrets to the public site.
+      if (/^smtp_/i.test(r.keyName)) return;
+      if (/secret/i.test(r.keyName)) return;
+      out[r.keyName] = r.value;
+    });
     res.json({ ...DEFAULT_SITE_SETTINGS, ...out });
   });
 
   app.get('/api/plans', (_req, res) => res.json(PLAN_LIST));
 
-  // Public read-only "residence board": active announcements + weekly menu.
+  // Public read-only residence board.
   app.get('/api/public/board/:code', (req, res) => {
     const property = db
-      .prepare("SELECT id, name, code, city, status FROM Properties WHERE lower(code) = lower(?)")
-      .get(String(req.params.code)) as any;
+      .prepare('SELECT id, name, code, city, status FROM Properties WHERE lower(code) = lower(?)')
+      .get(String(req.params.code).slice(0, 40)) as any;
     if (!property || property.status !== 'active') {
       return res.status(404).json({ error: 'NOT_FOUND', message: 'Pano bulunamadı.' });
     }
     seedMenuForProperty(property.id);
     const announcements = db
-      .prepare(
-        "SELECT id, title, content, date FROM Announcements WHERE property_id = ? AND active = 1 ORDER BY date DESC, rowid DESC LIMIT 30"
-      )
+      .prepare("SELECT id, title, content, date FROM Announcements WHERE property_id = ? AND active = 1 ORDER BY date DESC, rowid DESC LIMIT 30")
       .all(property.id);
     const menu = db
-      .prepare(
-        'SELECT dayName, soup, mainCourse, sideDish, dessertOrFruit FROM MealMenu WHERE property_id = ? AND active = 1 ORDER BY rowid ASC LIMIT 7'
-      )
+      .prepare('SELECT dayName, soup, mainCourse, sideDish, dessertOrFruit FROM MealMenu WHERE property_id = ? AND active = 1 ORDER BY rowid ASC LIMIT 7')
       .all(property.id);
     res.json({ property: { name: property.name, code: property.code, city: property.city }, announcements, menu });
+  });
+
+  // Public contact form with CAPTCHA + rate limit
+  app.post('/api/contact', contactLimiter, async (req, res) => {
+    if (!(await verifyCaptcha(req))) {
+      return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz.' });
+    }
+    const { name, email, message } = req.body || {};
+    if (!name || !email || !message) return res.status(400).json({ error: 'Eksik bilgi', message: 'Ad, e-posta ve mesaj zorunlu.' });
+    if (!isValidEmail(String(email))) return res.status(400).json({ error: 'EMAIL', message: 'Geçerli bir e-posta girin.' });
+    const payload = {
+      name: cleanText(name, 120),
+      email: cleanText(email, 254),
+      message: cleanText(message, 4000),
+    };
+    db.prepare('INSERT INTO ContactMessages (name, email, message, ip, createdAt) VALUES (?,?,?,?,?)').run(
+      payload.name, payload.email, payload.message, req.ip || '', new Date().toISOString()
+    );
+    const to = getSiteSetting('email') || 'info@polimersoft.com';
+    try {
+      await sendMail(
+        to,
+        `Polimersoft · Yeni iletişim mesajı (${payload.name})`,
+        `<p><strong>${payload.name}</strong> &lt;${payload.email}&gt; yazdı:</p><p>${payload.message.replace(/</g, '&lt;')}</p>`
+      );
+    } catch (e) {
+      console.error('[mail] contact send failed:', (e as Error).message);
+    }
+    res.status(201).json({ ok: true, message: 'Mesajınız alındı. En kısa sürede dönüş yapacağız.' });
   });
 
   /* --------------------- tenant settings --------------------- */
@@ -733,12 +1221,17 @@ async function startServer() {
   app.post('/api/settings', requireTenant, (req, res) => {
     const pid = (req as any).user.property_id;
     const { keyName, value } = req.body || {};
-    if (!keyName) return res.status(400).json({ error: 'keyName gerekli' });
-    db.prepare('INSERT INTO Settings (property_id, keyName, value) VALUES (?,?,?) ON CONFLICT(property_id, keyName) DO UPDATE SET value = excluded.value').run(pid, keyName, JSON.stringify(value));
+    if (!keyName || typeof keyName !== 'string' || !/^[a-zA-Z0-9_.-]{1,60}$/.test(keyName)) {
+      return res.status(400).json({ error: 'Geçersiz anahtar' });
+    }
+    const json = JSON.stringify(value);
+    if (json.length > 20000) return res.status(413).json({ error: 'Değer çok büyük.' });
+    db.prepare('INSERT INTO Settings (property_id, keyName, value) VALUES (?,?,?) ON CONFLICT(property_id, keyName) DO UPDATE SET value = excluded.value').run(pid, keyName, json);
     res.json({ success: true });
   });
 
   /* --------------------- team (role management) --------------------- */
+  const TENANT_ROLES = ['manager', 'accounting', 'reception', 'technical'];
   const cleanUser = (u: any) => ({ id: u.id, username: u.username, email: u.email, fullName: u.fullName, role: u.role, status: u.status, createdAt: u.createdAt });
   app.get('/api/team', requireTenant, (req, res) => {
     const pid = (req as any).user.property_id;
@@ -748,28 +1241,45 @@ async function startServer() {
     const pid = (req as any).user.property_id;
     const { username, email, fullName, role, password } = req.body || {};
     if (!username || !fullName || !password) return res.status(400).json({ error: 'Eksik bilgi' });
-    const allowed = ['manager', 'accounting', 'reception', 'technical'];
-    if (!allowed.includes(role)) return res.status(400).json({ error: 'Geçersiz rol' });
+    if (!TENANT_ROLES.includes(role)) return res.status(400).json({ error: 'Geçersiz rol' });
+    if (String(password).length < 8) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 8 karakter olmalı.' });
     if (db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?)').get(String(username).trim())) {
       return res.status(409).json({ error: 'Bu kullanıcı adı kullanılıyor.' });
     }
     const info = db
-      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)')
-      .run(pid, email || null, String(username).trim(), fullName, role, hashPassword(String(password)), 'active', new Date().toISOString());
+      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(pid, email ? cleanText(email, 254) : null, String(username).trim(), cleanText(fullName, 160), role, hashPassword(String(password)), 'active', 1, new Date().toISOString());
     res.status(201).json(cleanUser(db.prepare('SELECT * FROM Users WHERE id = ?').get(Number(info.lastInsertRowid))));
   });
   app.put('/api/team/:id', requireTenant, requireManager, (req, res) => {
     const pid = (req as any).user.property_id;
+    const me = (req as any).user as SessionUser;
     const target = db.prepare('SELECT * FROM Users WHERE id = ? AND property_id = ?').get(Number(req.params.id), pid) as any;
     if (!target) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
     const { fullName, role, password, status } = req.body || {};
+    // Never allow privilege escalation outside the tenant role set, and never on self.
+    let nextRole = target.role;
+    if (role !== undefined) {
+      if (!TENANT_ROLES.includes(role)) return res.status(400).json({ error: 'Geçersiz rol' });
+      if (target.id === me.id && role !== 'manager') return res.status(400).json({ error: 'Kendi rolünüzü değiştiremezsiniz.' });
+      nextRole = role;
+    }
+    let nextStatus = target.status;
+    if (status !== undefined) {
+      if (!['active', 'disabled'].includes(status)) return res.status(400).json({ error: 'Geçersiz durum' });
+      if (target.id === me.id) return res.status(400).json({ error: 'Kendi hesabınızı devre dışı bırakamazsınız.' });
+      nextStatus = status;
+    }
     db.prepare('UPDATE Users SET fullName = ?, role = ?, status = ? WHERE id = ?').run(
-      fullName ?? target.fullName,
-      role ?? target.role,
-      status ?? target.status,
+      fullName !== undefined ? cleanText(fullName, 160) : target.fullName,
+      nextRole,
+      nextStatus,
       target.id
     );
-    if (password) db.prepare('UPDATE Users SET password_hash = ? WHERE id = ?').run(hashPassword(String(password)), target.id);
+    if (password) {
+      if (String(password).length < 8) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 8 karakter olmalı.' });
+      db.prepare('UPDATE Users SET password_hash = ? WHERE id = ?').run(hashPassword(String(password)), target.id);
+    }
     res.json(cleanUser(db.prepare('SELECT * FROM Users WHERE id = ?').get(target.id)));
   });
   app.delete('/api/team/:id', requireTenant, requireManager, (req, res) => {
@@ -803,7 +1313,7 @@ async function startServer() {
         const pid = (req as any).user.property_id;
         const body = { ...(req.body || {}) };
         if (cfg.beforeCreate) cfg.beforeCreate(req, body);
-        const id = body.id || uid(cfg.prefix);
+        const id = typeof body.id === 'string' && body.id.length <= 80 ? body.id : uid(cfg.prefix);
         const cols = ['id', 'property_id'];
         const vals: any[] = [id, pid];
         for (const c of cfg.cols) {
@@ -817,7 +1327,7 @@ async function startServer() {
         db.prepare(`INSERT INTO ${cfg.table} (${cols.join(',')}) VALUES (${placeholders})`).run(...vals);
         res.status(201).json({ ...body, id, property_id: pid });
       } catch (err: any) {
-        res.status(err.status || 500).json({ error: err.code || 'ERROR', message: err.message });
+        res.status(err.status || 500).json({ error: err.code || 'ERROR', message: IS_PROD ? 'İşlem tamamlanamadı.' : err.message });
       }
     });
 
@@ -839,7 +1349,7 @@ async function startServer() {
         db.prepare(`UPDATE ${cfg.table} SET ${sets.join(', ')} WHERE id = ? AND property_id = ?`).run(...vals);
         res.json({ ...body, id: req.params.id });
       } catch (err: any) {
-        res.status(500).json({ error: 'ERROR', message: err.message });
+        res.status(500).json({ error: 'ERROR', message: IS_PROD ? 'İşlem tamamlanamadı.' : err.message });
       }
     });
 
@@ -895,9 +1405,7 @@ async function startServer() {
     doc.moveDown(1).fillColor('#111').fontSize(11);
     doc.text(`Sözleşme No: ${c.id}`);
     doc.text(`Tarih: ${c.createdAt ? c.createdAt.slice(0, 10) : todayStr()}`);
-    doc.moveDown(0.6);
-    doc.text('TARAFLAR', { underline: true });
-    doc.moveDown(0.3);
+    doc.moveDown(0.6).text('TARAFLAR', { underline: true }).moveDown(0.3);
     doc.text(`İşletme: ${prop?.name || '-'} (${prop?.email || '-'})`);
     doc.text(`Misafir/Öğrenci: ${c.studentName || '-'}`);
     if (student) {
@@ -908,14 +1416,13 @@ async function startServer() {
     doc.moveDown(0.6).text('KONAKLAMA KOŞULLARI', { underline: true }).moveDown(0.3);
     doc.fontSize(10).text(
       c.terms ||
-        '1. Misafir, tahsis edilen oda ve yatakta barınma hizmetinden yararlanır.\n2. Misafir, tesis kurallarına ve diğer misafirlerin huzuruna uymayı kabul eder.\n3. Konaklama ücreti belirtilen taksit planına göre ödenir; gecikme hâlinde işletme hatırlatma yapabilir.\n4. Misafir, tesiste verilen demirbaşlara zarar vermesi hâlinde bedelini karşılar.\n5. Sözleşme, belirtilen başlangıç ve bitiş tarihleri arasında geçerlidir.\n6. Taraflar, KVKK kapsamında kişisel verilerin hizmet amacıyla işlenmesine ilişkin bilgilendirilmiştir.'
+        '1. Misafir, tahsis edilen oda ve yatakta barınma hizmetinden yararlanır.\n2. Misafir, tesis kurallarına ve diğer misafirlerin huzuruna uymayı kabul eder.\n3. Konaklama ücreti belirtilen taksit planına göre ödenir.\n4. Misafir, tesiste verilen demirbaşlara zarar vermesi hâlinde bedelini karşılar.\n5. Sözleşme, belirtilen başlangıç ve bitiş tarihleri arasında geçerlidir.\n6. Taraflar, KVKK kapsamında bilgilendirilmiştir.'
     );
     doc.moveDown(0.6);
     doc.text(`Konaklama Dönemi: ${c.startDate || '-'} — ${c.endDate || '-'}`);
     doc.text(`Konaklama Bedeli: ${money(c.amount)}`);
     doc.text(`Depozito: ${money(c.deposit || 0)}`);
-    doc.moveDown(1.4);
-    doc.text('İşletme Yetkilisi: ____________________________', { continued: false });
+    doc.moveDown(1.4).text('İşletme Yetkilisi: ____________________________');
     doc.moveDown(0.4).text('Misafir/Öğrenci: ____________________________');
     doc.moveDown(0.4).text('Veli/Vasi: ____________________________');
     doc.moveDown(1.2).fontSize(8).fillColor('#777').text('Bu belge Polimersoft yazılımı ile otomatik olarak oluşturulmuştur.', { align: 'center' });
@@ -974,14 +1481,15 @@ async function startServer() {
   app.post('/api/super/properties', requireSuper, (req, res) => {
     const { name, email, phone, city, address, plan, adminUsername, adminPassword, adminFullName } = req.body || {};
     if (!name || !email) return res.status(400).json({ error: 'İşletme adı ve e-posta gerekli.' });
+    if (!isValidEmail(String(email))) return res.status(400).json({ error: 'Geçerli bir e-posta girin.' });
     const username = String(adminUsername || email).trim();
     if (db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?)').get(username)) {
       return res.status(409).json({ error: 'Bu kullanıcı adı zaten kayıtlı.' });
     }
-    const propId = createProperty({ name, email, phone, city, address, plan: plan || 'trial' });
+    const propId = createProperty({ name: cleanText(name, 160), email: String(email).trim(), phone, city, address, plan: plan || 'trial' });
     const info = db
-      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, createdAt) VALUES (?,?,?,?,?,?,?,?)')
-      .run(propId, email, username, adminFullName || `${name} Yöneticisi`, 'manager', hashPassword(String(adminPassword || 'Polimersoft.1')), 'active', new Date().toISOString());
+      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(propId, String(email).trim(), username, cleanText(adminFullName, 160) || `${name} Yöneticisi`, 'manager', hashPassword(String(adminPassword || 'Polimersoft.1')), 'active', 1, new Date().toISOString());
     res.status(201).json({ id: propId, adminUserId: Number(info.lastInsertRowid), username });
   });
 
@@ -990,7 +1498,12 @@ async function startServer() {
     const p = db.prepare('SELECT * FROM Properties WHERE id = ?').get(Number(req.params.id)) as any;
     if (!p) return res.status(404).json({ error: 'İşletme bulunamadı' });
     db.prepare('UPDATE Properties SET name = ?, email = ?, phone = ?, city = ?, address = ? WHERE id = ?').run(
-      name ?? p.name, email ?? p.email, phone ?? p.phone, city ?? p.city, address ?? p.address, p.id
+      name !== undefined ? cleanText(name, 160) : p.name,
+      email !== undefined ? cleanText(email, 254) : p.email,
+      phone !== undefined ? cleanText(phone, 40) : p.phone,
+      city !== undefined ? cleanText(city, 80) : p.city,
+      address !== undefined ? cleanText(address, 300) : p.address,
+      p.id
     );
     res.json({ success: true });
   });
@@ -1008,13 +1521,13 @@ async function startServer() {
     if (!prop) return res.status(404).json({ error: 'İşletme bulunamadı' });
     const { plan, days, note } = req.body || {};
     const def = PLANS[plan] || PLANS.monthly;
-    const duration = Number(days) > 0 ? Number(days) : def.days;
+    const duration = Number(days) > 0 ? Math.min(Number(days), 3650) : def.days;
     const current = latestLicense(pid);
     const start = current && daysLeft(current.endDate) > 0 ? current.endDate : todayStr();
     const endDate = addDays(start, duration);
     db.prepare(
       'INSERT INTO Licenses (property_id, plan, startDate, endDate, maxBeds, maxBranches, note, createdAt) VALUES (?,?,?,?,?,?,?,?)'
-    ).run(pid, def.key, start, endDate, def.maxBeds, def.maxBranches, note || null, new Date().toISOString());
+    ).run(pid, def.key, start, endDate, def.maxBeds, def.maxBranches, cleanText(note, 300) || null, new Date().toISOString());
     res.json({ success: true, license: licenseInfo(pid) });
   });
 
@@ -1028,13 +1541,19 @@ async function startServer() {
   app.put('/api/super/site-settings', requireSuper, (req, res) => {
     const body = req.body || {};
     for (const [k, v] of Object.entries(body)) {
-      if (typeof v === 'string' || typeof v === 'number') upsertSiteSetting(k, String(v));
+      if (!/^[a-zA-Z0-9_]{1,60}$/.test(k)) continue;
+      if (typeof v === 'string' || typeof v === 'number') upsertSiteSetting(k, cleanText(v, 8000));
     }
     res.json({ success: true });
   });
 
   app.get('/api/super/properties/:id/users', requireSuper, (req, res) => {
-    res.json((db.prepare('SELECT id, username, email, fullName, role, status, createdAt FROM Users WHERE property_id = ?').all(Number(req.params.id)) as any[]));
+    res.json(db.prepare('SELECT id, username, email, fullName, role, status, email_verified, createdAt FROM Users WHERE property_id = ?').all(Number(req.params.id)) as any[]);
+  });
+
+  /* --------------------- API 404 (never fall through to SPA) --------------------- */
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'NOT_FOUND', message: 'Kaynak bulunamadı.' });
   });
 
   /* --------------------- static / SPA --------------------- */
@@ -1046,12 +1565,18 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
   }
 
+  /* --------------------- error handler --------------------- */
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[api-error]', err?.message || err);
+    res.status(err?.status || 500).json({ error: 'SERVER_ERROR', message: IS_PROD ? 'Beklenmeyen bir hata oluştu.' : String(err?.message || err) });
+  });
+
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Polimersoft server http://localhost:${PORT}`);
+    console.log(`Polimersoft server http://localhost:${PORT} (captcha=${captchaProvider()})`);
   });
 }
 

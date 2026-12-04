@@ -1,25 +1,27 @@
 import React, { useState } from 'react';
 import { AlertCircle, Loader2, UserPlus } from 'lucide-react';
 import AuthLayout from './AuthLayout';
+import Captcha from '../components/Captcha';
 import { useI18n } from '../i18n';
 import { register } from '../api';
-import type { SessionData } from '../types';
 
 const field =
   'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder-white/25 outline-none transition focus:border-brand-400/60 focus:ring-2 focus:ring-brand-500/30';
 
 export default function RegisterPage({
   navigate,
-  onSession,
+  onRegistered,
 }: {
   navigate: (p: string) => void;
-  onSession: (s: SessionData) => void;
+  onRegistered: (email: string) => void;
 }) {
   const { t } = useI18n();
   const [form, setForm] = useState({ businessName: '', username: '', email: '', phone: '', city: '', password: '' });
   const [kvkk, setKvkk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captcha, setCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -31,8 +33,8 @@ export default function RegisterPage({
       setError('Zorunlu alanları doldurun.');
       return;
     }
-    if (form.password.length < 6) {
-      setError('Şifre en az 6 karakter olmalı.');
+    if (form.password.length < 8) {
+      setError('Şifre en az 8 karakter olmalı.');
       return;
     }
     if (!kvkk) {
@@ -41,10 +43,12 @@ export default function RegisterPage({
     }
     setLoading(true);
     try {
-      const session = await register({ ...form, kvkkAccepted: kvkk });
-      onSession(session);
+      const res = await register({ ...form, kvkkAccepted: kvkk, ...captcha });
+      sessionStorage.setItem('pending_verify_email', res.email);
+      onRegistered(res.email);
     } catch (err: any) {
       setError(err.message || 'Kayıt tamamlanamadı.');
+      setCaptchaKey((k) => k + 1);
     } finally {
       setLoading(false);
     }
@@ -72,7 +76,7 @@ export default function RegisterPage({
         </div>
         <input className={field} type="email" placeholder={`${t('register.email')} *`} value={form.email} onChange={set('email')} autoComplete="email" required />
         <input className={field} placeholder={t('register.phone')} value={form.phone} onChange={set('phone')} />
-        <input className={field} type="password" placeholder={`${t('register.password')} *`} value={form.password} onChange={set('password')} autoComplete="new-password" required />
+        <input className={field} type="password" placeholder={`${t('register.password')} * (min 8)`} value={form.password} onChange={set('password')} autoComplete="new-password" required />
 
         <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs leading-relaxed text-navy-100/70">
           <input type="checkbox" checked={kvkk} onChange={(e) => setKvkk(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
@@ -83,6 +87,8 @@ export default function RegisterPage({
             </button>
           </span>
         </label>
+
+        <Captcha resetSignal={captchaKey} onChange={(v) => setCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />
 
         {error && (
           <div className="flex items-start gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -99,6 +105,9 @@ export default function RegisterPage({
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
           {t('register.submit')}
         </button>
+        <p className="text-center text-[11px] text-navy-100/40">
+          Kayıttan sonra e-posta adresinize 6 haneli bir doğrulama kodu göndereceğiz.
+        </p>
       </form>
     </AuthLayout>
   );

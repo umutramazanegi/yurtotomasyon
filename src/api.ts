@@ -44,10 +44,29 @@ const safeJson = async (res: Response, fallback: any = []) => {
 
 /* ------------------------------- auth ------------------------------- */
 
-export const login = (identifier: string, password: string) =>
-  jsonFetch<SessionData>(`${API_URL}/auth/login`, { method: 'POST', body: JSON.stringify({ identifier, password }) });
+export interface CaptchaPayload {
+  captchaToken?: string;
+  captchaAnswer?: string;
+}
+export interface CaptchaConfig {
+  provider: 'turnstile' | 'recaptcha' | 'builtin';
+  siteKey: string;
+}
+export interface BuiltinCaptcha {
+  token: string;
+  svg: string;
+}
 
-export const register = (payload: {
+export const getCaptchaConfig = () => jsonFetch<CaptchaConfig>(`${API_URL}/auth/captcha-config`);
+export const getBuiltinCaptcha = () => jsonFetch<BuiltinCaptcha>(`${API_URL}/auth/captcha`);
+
+export const login = (identifier: string, password: string, captcha?: CaptchaPayload) =>
+  jsonFetch<SessionData>(`${API_URL}/auth/login`, {
+    method: 'POST',
+    body: JSON.stringify({ identifier, password, ...(captcha || {}) }),
+  });
+
+export interface RegisterPayload extends CaptchaPayload {
   businessName: string;
   email: string;
   username: string;
@@ -55,7 +74,31 @@ export const register = (payload: {
   phone?: string;
   city?: string;
   kvkkAccepted: boolean;
-}) => jsonFetch<SessionData>(`${API_URL}/auth/register`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export const register = (payload: RegisterPayload) =>
+  jsonFetch<{ pending: true; email: string; username: string; message: string }>(`${API_URL}/auth/register`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const verifyOtp = (identifier: string, code: string) =>
+  jsonFetch<SessionData>(`${API_URL}/auth/verify-otp`, {
+    method: 'POST',
+    body: JSON.stringify({ identifier, code }),
+  });
+
+export const resendOtp = (identifier: string) =>
+  jsonFetch<{ ok: boolean; cooldown: number }>(`${API_URL}/auth/resend-otp`, {
+    method: 'POST',
+    body: JSON.stringify({ identifier }),
+  });
+
+export const submitContact = (payload: { name: string; email: string; message: string } & CaptchaPayload) =>
+  jsonFetch<{ ok: boolean; message: string }>(`${API_URL}/contact`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 
 export const logout = () => jsonFetch<{ success: boolean }>(`${API_URL}/auth/logout`, { method: 'POST' });
 

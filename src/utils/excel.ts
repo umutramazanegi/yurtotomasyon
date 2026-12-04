@@ -20,6 +20,13 @@ const COLORS = {
 const thin = { style: 'thin' as const, color: { argb: COLORS.line } };
 const allBorders = { top: thin, left: thin, bottom: thin, right: thin };
 
+function safe(v: any): any {
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(v)) return "'" + v;
+  return v;
+}
+function row(...cells: any[]): any[] {
+  return cells.map(safe);
+}
 function todayLabel() {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -147,7 +154,7 @@ export async function exportFinancialExcel(opts: {
   addTitleRows(income, 'Gelir / Tahsilat Listesi', `${opts.dormitoryName} · ${opts.payments.length} kayıt`, 5);
   income.addRow(['Misafir', 'Dönem', 'Tutar', 'Tarih', 'Durum']);
   styleHeader(income, 4, 5);
-  opts.payments.forEach((p) => income.addRow([p.studentName, p.month || '-', Number(p.amount), p.date || '-', p.status]));
+  opts.payments.forEach((p) => income.addRow(row(p.studentName, p.month || '-', Number(p.amount), p.date || '-', p.status)));
   const incomeEnd = 4 + opts.payments.length;
   styleDataRows(income, 5, incomeEnd, 5, [3]);
   income.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 5 } };
@@ -179,7 +186,7 @@ export async function exportFinancialExcel(opts: {
   addTitleRows(exp, 'Gider Listesi', `${opts.dormitoryName} · ${opts.expenses.length} kayıt`, 4);
   exp.addRow(['Kategori', 'Başlık', 'Tutar', 'Tarih']);
   styleHeader(exp, 4, 4);
-  opts.expenses.forEach((e) => exp.addRow([e.category, e.title, Number(e.amount), e.date || '-']));
+  opts.expenses.forEach((e) => exp.addRow(row(e.category, e.title, Number(e.amount), e.date || '-')));
   const expEnd = 4 + opts.expenses.length;
   styleDataRows(exp, 5, expEnd, 4, [3]);
   exp.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 4 } };
@@ -232,7 +239,7 @@ export async function exportOccupancyExcel(opts: {
   styleHeader(ws, 4, 8);
   opts.rooms.forEach((r) => {
     const occ = Math.max(Number(r.currentCount) || 0, opts.students.filter((s) => s.roomNumber === r.roomNumber && s.status === 'Aktif').length);
-    ws.addRow([r.block, r.roomNumber, Number(r.floor), Number(r.capacity), occ, Math.max(0, Number(r.capacity) - occ), r.status, Number(r.price)]);
+    ws.addRow(row(r.block, r.roomNumber, Number(r.floor), Number(r.capacity), occ, Math.max(0, Number(r.capacity) - occ), r.status, Number(r.price)));
   });
   const end = 4 + opts.rooms.length;
   styleDataRows(ws, 5, end, 8, [8]);

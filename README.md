@@ -59,6 +59,25 @@ Dokploy uygulama ayarları:
 - Volume: `/app/data`
 - Ortam: `NODE_ENV=production`, `SESSION_SECRET=...`, `COOKIE_SECURE=1`
 
+## Güvenlik
+
+- **Multi-tenant izolasyon:** Kiracı kimliği yalnızca imzalı HttpOnly oturum çerezinden alınır. Tüm sorgular `property_id` ile sunucu tarafında filtrelenir; istemciden gelen `property_id`/`tenant_id` yok sayılır. Başka kiracının kaydını okuma/güncelleme/silme (IDOR) engellenir.
+- **Yetki:** `/api/super/*` yalnızca `super_admin`. Ekip rol güncellemeleri yalnızca `manager/accounting/reception/technical` ile sınırlı; `super_admin` enjeksiyonu ve kendi rolünü yükseltme reddedilir.
+- **Lisans/askı:** Süresi dolmuş veya askıya alınmış hesaplar middleware seviyesinde `403` alır.
+- **CSRF:** Oturum çerezi `SameSite=Strict`; tüm gövdeli mutasyon istekleri aynı-köken `Origin` + `application/json` zorunluluğundan geçer.
+- **Brute-force:** Login IP+e-posta bazlı 5/15dk limit; kayıt/OTP/iletişim için ayrı limitler. OTP 5 hatalı denemede iptal.
+- **Parola:** scrypt (N=2^15, r=8, p=1, 64-byte) + rastgele tuz; sabit maliyetli doğrulama (kullanıcı enumerasyonu engeli).
+- **HTTP:** Helmet, sıkı CSP, `X-Frame-Options: DENY`, `nosniff`, HSTS, `Referrer-Policy`, `Cache-Control: no-store`. Gövde limiti 1MB.
+- **Hata sızıntısı:** Üretimde stack/DB detayı döndürülmez.
+- **Excel:** Dışa aktarılan hücrelerde `= + - @` ile başlayan değerler `'` ile etkisizleştirilir (formül enjeksiyonu).
+- **Dosya yükleme:** Projede dosya yükleme ucu yok (uygulanamaz).
+
+## CAPTCHA ve E-posta Doğrulama
+
+- **CAPTCHA:** Giriş, kayıt ve iletişim formlarında zorunlu. `.env` içinde `TURNSTILE_*` veya `RECAPTCHA_*` anahtarları varsa sunucu taraflı doğrulanır; yoksa yerleşik tek kullanımlık SVG matematik CAPTCHA otomatik devrededir (imzalı token + sunucu tarafı cevap eşleşmesi).
+- **OTP akışı:** Kayıt sonrası hesap `email_verified=0` ve `pending` durumunda bekler. 6 haneli kod hash'lenerek 10 dakika saklanır; doğrulanana kadar panel açılmaz. Doğrulamada 7 günlük deneme lisansı aktive edilir.
+- **SMTP:** `SMTP_HOST` vb. env değişkenleri veya Süper Admin → Site Ayarları. Tanımlı değilse kod sunucu konsoluna yazılır (yalnızca geliştirme/test).
+
 ## Güvenlik notları
 
 - Tüm veri sorguları oturumdaki `property_id` ile filtrelenir; istemciden gelen `userId` yok sayılır.

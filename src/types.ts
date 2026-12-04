@@ -212,6 +212,7 @@ export interface AppUser {
   createdAt?: string;
   status?: string;
   password?: string;
+  email_verified?: boolean;
 }
 
 export interface LicenseSummary {

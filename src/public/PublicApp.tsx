@@ -8,6 +8,7 @@ import type { PlanDef, SessionData, SiteSettings } from '../types';
 import Landing, { waLink } from './Landing';
 import LoginPage from './LoginPage';
 import RegisterPage from './RegisterPage';
+import VerifyEmailPage from './VerifyEmailPage';
 import LegalPage from './LegalPage';
 
 const LEGAL_PATHS = ['/kvkk', '/cerez-politikasi', '/gizlilik-politikasi', '/kullanim-kosullari'];
@@ -28,13 +29,20 @@ export default function PublicApp({
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  if (path === '/verify') {
+    return <VerifyEmailPage navigate={navigate} onSession={onSession} />;
+  }
   const isAuth = path === '/login' || path === '/register' || path === '/super-admin';
   if (isAuth) {
-    return path === '/register' ? (
-      <RegisterPage navigate={navigate} onSession={onSession} />
-    ) : (
-      <LoginPage navigate={navigate} onSession={onSession} />
-    );
+    if (path === '/register') {
+      return (
+        <RegisterPage
+          navigate={navigate}
+          onRegistered={() => navigate('/verify')}
+        />
+      );
+    }
+    return <LoginPage navigate={navigate} onSession={onSession} />;
   }
 
   const isLegal = LEGAL_PATHS.includes(path);

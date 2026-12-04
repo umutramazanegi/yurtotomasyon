@@ -331,6 +331,25 @@ export default function SuperAdmin({
                 <div className="sm:col-span-2"><label className={labelCls}>Kullanım Koşulları</label><textarea rows={4} className={inputCls} value={settings?.terms_text || ''} onChange={(e) => setSetting('terms_text', e.target.value)} /></div>
               </div>
 
+              <div className="mt-6 rounded-2xl border border-navy-900/10 bg-paper/60 p-4">
+                <h3 className="font-display text-sm font-bold text-navy-900">E-posta (SMTP) Ayarları</h3>
+                <p className="mt-1 text-xs text-navy-500">Doğrulama kodları ve iletişim bildirimleri bu ayarlarla gönderilir. Boş bırakılırsa kodlar sunucu konsoluna yazılır (geliştirme).</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div><label className={labelCls}>SMTP Host</label><input className={inputCls} value={settings?.smtp_host || ''} onChange={(e) => setSetting('smtp_host', e.target.value)} placeholder="mail.polimersoft.com" /></div>
+                  <div><label className={labelCls}>SMTP Port</label><input className={inputCls} value={settings?.smtp_port || ''} onChange={(e) => setSetting('smtp_port', e.target.value)} placeholder="587" /></div>
+                  <div><label className={labelCls}>SMTP Kullanıcı</label><input className={inputCls} value={settings?.smtp_user || ''} onChange={(e) => setSetting('smtp_user', e.target.value)} placeholder="info@polimersoft.com" /></div>
+                  <div><label className={labelCls}>SMTP Şifre</label><input type="password" className={inputCls} value={settings?.smtp_pass || ''} onChange={(e) => setSetting('smtp_pass', e.target.value)} placeholder="••••••••" /></div>
+                  <div className="sm:col-span-2"><label className={labelCls}>Gönderen (From)</label><input className={inputCls} value={settings?.smtp_from || ''} onChange={(e) => setSetting('smtp_from', e.target.value)} placeholder="Polimersoft <info@polimersoft.com>" /></div>
+                  <div className="sm:col-span-2">
+                    <label className="flex items-center gap-2 text-sm text-navy-700">
+                      <input type="checkbox" checked={settings?.smtp_secure === '1'} onChange={(e) => setSetting('smtp_secure', e.target.checked ? '1' : '0')} className="h-4 w-4 accent-brand-500" />
+                      Güvenli bağlantı (SSL/TLS — port 465 için)
+                    </label>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-navy-400">Not: CAPTCHA gizli anahtarları güvenlik gereği yalnızca sunucu ortam değişkenleri ile (.env) verilmelidir: TURNSTILE_SECRET_KEY / RECAPTCHA_SECRET_KEY. Anahtar yoksa yerleşik SVG matematik CAPTCHA otomatik devrededir.</p>
+              </div>
+
               <div className="mt-6 flex items-center gap-3">
                 <button onClick={saveSettings} disabled={busy || !settingsDirty} className="inline-flex items-center gap-2 rounded-xl bg-navy-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-navy-800 disabled:opacity-50">
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Kaydet

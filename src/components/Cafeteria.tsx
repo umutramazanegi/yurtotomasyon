@@ -83,9 +83,10 @@ export default function Cafeteria({
     }, 4000);
   };
 
-  // Stats
-  const todayDateStr = '2026-07-14'; // Matching metadata local time July 14, 2026
-  const todayLogs = logs.filter(log => log.timestamp.startsWith(todayDateStr));
+  // Stats (real local date)
+  const now = new Date();
+  const todayDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayLogs = logs.filter(log => (log.timestamp || '').startsWith(todayDateStr));
   const morningCount = todayLogs.filter(l => l.mealType === 'Sabah').length;
   const afternoonCount = todayLogs.filter(l => l.mealType === 'Öğle').length;
   const eveningCount = todayLogs.filter(l => l.mealType === 'Akşam').length;
@@ -157,7 +158,7 @@ export default function Cafeteria({
             {logSuccess && (
               <div className="flex items-center space-x-2 text-emerald-600 bg-emerald-50 border border-emerald-100 p-3 rounded-xl text-xs">
                 <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
-                <span>Yemek porsiyonu MSSQL LocalDB veritabanına başarıyla kaydedildi!</span>
+                <span>Yemek porsiyonu başarıyla kaydedildi!</span>
               </div>
             )}
           </form>
@@ -222,14 +223,23 @@ export default function Cafeteria({
         {menuUpdateSuccess && (
           <div className="flex items-center space-x-2 text-emerald-700 bg-emerald-50 border border-emerald-200 p-4 rounded-2xl text-xs font-semibold shadow-sm animate-fade-in">
             <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-            <span>Haftalık yemek menüsü başarıyla güncellendi ve MSSQL veritabanına kaydedildi!</span>
+            <span>Haftalık yemek menüsü başarıyla güncellendi.</span>
           </div>
         )}
 
-        <div className="flex items-center space-x-2 border-b border-slate-100 pb-3">
-          <Calendar className="h-5 w-5 text-indigo-500" />
-          <h3 className="font-sans font-bold text-slate-900">Haftalık Yemek Listesi</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center space-x-2">
+            <Calendar className="h-5 w-5 text-indigo-500" />
+            <h3 className="font-sans font-bold text-slate-900">Haftalık Yemek Listesi</h3>
+          </div>
+          <p className="text-xs text-slate-400">Her günün yanındaki <strong>Düzenle</strong> ile çorbayı, ana yemeği ve tatlıyı değiştirin. Değişiklik anında kaydedilir ve tesis panosuna yansır.</p>
         </div>
+
+        {menu.length === 0 && (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center text-sm text-slate-500">
+            Bu işletme için henüz yemek listesi oluşmadı. Sayfayı yenileyin; sistem otomatik olarak 7 günlük başlangıç menüsünü oluşturur.
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
           {menu.map((day) => (
@@ -239,10 +249,10 @@ export default function Cafeteria({
                   <span className="font-bold text-sm text-slate-950">{day.dayName}</span>
                   <button 
                     onClick={() => handleOpenEdit(day)}
-                    className="p-1 hover:bg-slate-50 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors cursor-pointer"
-                    title="Yemek Menüsünü Düzenle"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 transition-colors cursor-pointer"
+                    title="Yemek menüsünü düzenle"
                   >
-                    <Edit className="h-3.5 w-3.5" />
+                    <Edit className="h-3 w-3" /> Düzenle
                   </button>
                 </div>
 

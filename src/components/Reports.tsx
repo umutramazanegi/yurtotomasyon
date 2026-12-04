@@ -1,17 +1,7 @@
-import React, { useMemo } from 'react';
-import { BarChart3, Download, TrendingUp, TrendingDown, Wallet, BedDouble, Users, Receipt } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { BarChart3, Download, TrendingUp, TrendingDown, Wallet, BedDouble, Users, Receipt, Loader2, FileSpreadsheet } from 'lucide-react';
 import type { Expense, Payment, Room, Student } from '../types';
-
-function csvDownload(filename: string, rows: string[][]) {
-  const content = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
-  const blob = new Blob(['\uFEFF' + content], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  const url = URL.createObjectURL(blob);
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+import { exportFinancialExcel, exportOccupancyExcel } from '../utils/excel';
 
 export default function Reports({
   payments,
@@ -61,20 +51,28 @@ export default function Reports({
 
   const maxVal = Math.max(1, ...monthly.flatMap((m) => [m.income, m.expense]));
 
-  const exportFinancial = () => {
-    const rows: string[][] = [['Tür', 'Misafir / Başlık', 'Dönem / Kategori', 'Tutar', 'Tarih', 'Durum']];
-    payments.forEach((p) => rows.push(['Gelir', p.studentName, p.month || '', String(p.amount), p.date || '', p.status]));
-    expenses.forEach((e) => rows.push(['Gider', e.title, e.category, String(e.amount), e.date || '', '—']));
-    csvDownload(`polimersoft-finans-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+  const [exporting, setExporting] = useState<null | 'finans' | 'doluluk'>(null);
+
+  const exportFinancial = async () => {
+    setExporting('finans');
+    try {
+      await exportFinancialExcel({ payments, expenses, dormitoryName });
+    } catch (e: any) {
+      alert('Excel oluşturulamadı: ' + (e?.message || e));
+    } finally {
+      setExporting(null);
+    }
   };
 
-  const exportOccupancy = () => {
-    const rows: string[][] = [['Blok', 'Oda', 'Kat', 'Kapasite', 'Dolu', 'Durum', 'Aylık Ücret']];
-    rooms.forEach((r) => {
-      const occ = Math.max(Number(r.currentCount) || 0, students.filter((s) => s.roomNumber === r.roomNumber && s.status === 'Aktif').length);
-      rows.push([r.block, r.roomNumber, String(r.floor), String(r.capacity), String(occ), r.status, String(r.price)]);
-    });
-    csvDownload(`polimersoft-doluluk-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+  const exportOccupancy = async () => {
+    setExporting('doluluk');
+    try {
+      await exportOccupancyExcel({ rooms, students, dormitoryName });
+    } catch (e: any) {
+      alert('Excel oluşturulamadı: ' + (e?.message || e));
+    } finally {
+      setExporting(null);
+    }
   };
 
   const cards = [
@@ -92,11 +90,11 @@ export default function Reports({
           <p className="mt-1 text-sm text-navy-500">{dormitoryName} için aylık tahsilat, gider, net kâr ve doluluk özeti.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={exportFinancial} className="inline-flex items-center gap-1.5 rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm font-semibold text-navy-700 hover:bg-navy-900/5">
-            <Download className="h-4 w-4" /> Finans (Excel)
+          <button onClick={exportFinancial} disabled={exporting === 'finans'} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/20 bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">
+            {exporting === 'finans' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Finans (.xlsx)
           </button>
-          <button onClick={exportOccupancy} className="inline-flex items-center gap-1.5 rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm font-semibold text-navy-700 hover:bg-navy-900/5">
-            <Download className="h-4 w-4" /> Doluluk (Excel)
+          <button onClick={exportOccupancy} disabled={exporting === 'doluluk'} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/20 bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">
+            {exporting === 'doluluk' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Doluluk (.xlsx)
           </button>
         </div>
       </div>

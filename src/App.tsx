@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Brand } from './components/Brand';
 import PublicApp from './public/PublicApp';
+import PublicBoardPage from './public/PublicBoardPage';
 import Dashboard from './components/Dashboard';
 import SuperAdmin from './components/SuperAdmin';
 import * as api from './api';
@@ -68,6 +69,11 @@ export default function App() {
         <Loader2 className="h-6 w-6 animate-spin text-brand-400" />
       </div>
     );
+  }
+
+  const boardMatch = path.match(/^\/pano\/([^/]+)/);
+  if (boardMatch) {
+    return <PublicBoardPage code={decodeURIComponent(boardMatch[1])} />;
   }
 
   if (session) {

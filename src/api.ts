@@ -72,6 +72,15 @@ export const me = async (): Promise<SessionData | null> => {
 export const getSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/site-settings`);
 export const getPlans = () => jsonFetch<PlanDef[]>(`${API_URL}/plans`);
 
+export interface PublicBoard {
+  property: { name: string; code: string; city?: string };
+  announcements: { id: string; title: string; content: string; date: string }[];
+  menu: { dayName: string; soup: string; mainCourse: string; sideDish: string; dessertOrFruit: string }[];
+}
+
+export const getPublicBoard = (code: string) =>
+  jsonFetch<PublicBoard>(`${API_URL}/public/board/${encodeURIComponent(code)}`);
+
 /* --------------------------- tenant data --------------------------- */
 
 const RESOURCES = [

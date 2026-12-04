@@ -481,6 +481,29 @@ if (process.env.SEED_DEMO === '1' && (db.prepare('SELECT COUNT(*) c FROM Propert
 
 console.log('[db] SQLite hazır:', DB_PATH);
 
+/* ------------------------------ Meal menu seeding ------------------------------ */
+
+const DEFAULT_MENU: [string, string, string, string, string][] = [
+  ['Pazartesi', 'Mercimek Çorbası', 'İzmir Köfte', 'Pirinç Pilavı', 'Kemalpaşa Tatlısı'],
+  ['Salı', 'Ezogelin Çorbası', 'Tavuk Sote', 'Bulgur Pilavı', 'Mevsim Meyvesi'],
+  ['Çarşamba', 'Yayla Çorbası', 'Kuru Fasulye', 'Pirinç Pilavı', 'Cacık'],
+  ['Perşembe', 'Domates Çorbası', 'Fırın Makarna', 'Mevsim Salata', 'Sütlaç'],
+  ['Cuma', 'Tarhana Çorbası', 'Tas Kebabı', 'Arpa Şehriye Pilavı', 'Revani'],
+  ['Cumartesi', 'Şehriye Çorbası', 'Tavuk Şinitzel', 'Patates Püresi', 'Puding'],
+  ['Pazar', 'Brokoli Çorbası', 'Sebzeli Güveç', 'Bulgur Pilavı', 'Mevsim Meyvesi'],
+];
+
+function seedMenuForProperty(propertyId: number): void {
+  const existing = (db.prepare('SELECT COUNT(*) c FROM MealMenu WHERE property_id = ?').get(propertyId) as any).c;
+  if (existing > 0) return;
+  const ins = db.prepare(
+    'INSERT INTO MealMenu (id, property_id, date, dayName, soup, mainCourse, sideDish, dessertOrFruit, active) VALUES (?,?,?,?,?,?,?,?,1)'
+  );
+  DEFAULT_MENU.forEach((m, i) => {
+    ins.run(`m${i + 1}_${propertyId}`, propertyId, m[0], m[0], m[1], m[2], m[3], m[4]);
+  });
+}
+
 /* ------------------------------ Generic tenancy ------------------------------ */
 
 const TENANT_TABLES: Record<string, { table: string; prefix: string; cols: string[]; beforeCreate?: (req: express.Request, body: any) => void }> = {
@@ -671,6 +694,28 @@ async function startServer() {
 
   app.get('/api/plans', (_req, res) => res.json(PLAN_LIST));
 
+  // Public read-only "residence board": active announcements + weekly menu.
+  app.get('/api/public/board/:code', (req, res) => {
+    const property = db
+      .prepare("SELECT id, name, code, city, status FROM Properties WHERE lower(code) = lower(?)")
+      .get(String(req.params.code)) as any;
+    if (!property || property.status !== 'active') {
+      return res.status(404).json({ error: 'NOT_FOUND', message: 'Pano bulunamadı.' });
+    }
+    seedMenuForProperty(property.id);
+    const announcements = db
+      .prepare(
+        "SELECT id, title, content, date FROM Announcements WHERE property_id = ? AND active = 1 ORDER BY date DESC, rowid DESC LIMIT 30"
+      )
+      .all(property.id);
+    const menu = db
+      .prepare(
+        'SELECT dayName, soup, mainCourse, sideDish, dessertOrFruit FROM MealMenu WHERE property_id = ? AND active = 1 ORDER BY rowid ASC LIMIT 7'
+      )
+      .all(property.id);
+    res.json({ property: { name: property.name, code: property.code, city: property.city }, announcements, menu });
+  });
+
   /* --------------------- tenant settings --------------------- */
   app.get('/api/settings', requireTenant, (req, res) => {
     const pid = (req as any).user.property_id;
@@ -739,6 +784,7 @@ async function startServer() {
   for (const [resource, cfg] of Object.entries(TENANT_TABLES)) {
     app.get(`/api/${resource}`, requireTenant, (req, res) => {
       const pid = (req as any).user.property_id;
+      if (resource === 'meal-menu') seedMenuForProperty(pid);
       let sql = `SELECT * FROM ${cfg.table} WHERE property_id = ?`;
       const params: any[] = [pid];
       for (const [key, val] of Object.entries(req.query)) {
@@ -748,7 +794,7 @@ async function startServer() {
           params.push(val);
         }
       }
-      sql += ' ORDER BY rowid DESC';
+      sql += resource === 'meal-menu' ? ' ORDER BY rowid ASC' : ' ORDER BY rowid DESC';
       res.json(db.prepare(sql).all(...params));
     });
 

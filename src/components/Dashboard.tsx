@@ -227,9 +227,11 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
         return (
           <Announcements
             announcements={announcements}
+            propertyCode={session.property?.code}
             onCreate={(a) => create('announcements', a)}
             onDelete={(id) => remove('announcements', id)}
             onToggle={(a) => update('announcements', a.id, { active: !a.active })}
+            onUpdate={async (id, patch) => update('announcements', id, patch)}
           />
         );
       case 'cafeteria':
@@ -274,6 +276,8 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
             payments={payments}
             issues={issues}
             logs={logs}
+            announcements={announcements}
+            propertyCode={session.property?.code}
             onAddLog={async (studentId, type, notes) => {
               const st = students.find((s) => s.id === studentId);
               const t = nowParts();

@@ -19,9 +19,13 @@ import {
   Search,
   Filter,
   Trash,
-  Info
+  Info,
+  Megaphone,
+  Copy,
+  ExternalLink,
+  Share2
 } from 'lucide-react';
-import { Student, Room, StudentLog, Payment, Issue } from '../types';
+import { Student, Room, StudentLog, Payment, Issue, Announcement } from '../types';
 
 interface OverviewProps {
   students: Student[];
@@ -29,6 +33,8 @@ interface OverviewProps {
   payments: Payment[];
   issues: Issue[];
   logs: StudentLog[];
+  announcements?: Announcement[];
+  propertyCode?: string;
   onAddLog: (studentId: string, type: 'giriş' | 'çıkış', notes?: string) => void;
   onDeleteLog?: (id: string) => void;
   onClearAllLogs?: () => void;
@@ -43,6 +49,8 @@ export default function Overview({
   payments, 
   issues, 
   logs, 
+  announcements = [],
+  propertyCode,
   onAddLog,
   onDeleteLog,
   onClearAllLogs,
@@ -249,6 +257,60 @@ export default function Overview({
               {activeIssuesCount > 0 ? 'Müdahale bekleyen teknik arıza var' : 'Tüm sistemler sorunsuz çalışıyor'}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Announcements board */}
+      <div className="rounded-2xl border border-navy-900/10 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-navy-950"><Megaphone className="h-4.5 w-4.5" /></span>
+            <div>
+              <h3 className="font-display font-bold text-slate-900">Duyurular</h3>
+              <p className="text-xs text-slate-500">Tesis sakinlerine yayınlanan güncel duyurular</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {propertyCode && (
+              <button
+                onClick={() => window.open(`/pano/${propertyCode}`, '_blank')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-navy-900/15 px-3 py-1.5 text-xs font-semibold text-navy-700 hover:bg-navy-900/5"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Tesis panosunu aç
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTab('announcements')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-navy-800"
+            >
+              Yönet
+            </button>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {announcements
+            .filter((a) => a.active !== false)
+            .slice(0, 4)
+            .map((a) => (
+              <div key={a.id} className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-semibold text-slate-900">{a.title}</p>
+                  <span className="shrink-0 text-[11px] text-slate-400">{a.date}</span>
+                </div>
+                <p className="mt-1 line-clamp-3 whitespace-pre-line text-sm text-slate-600">{a.content}</p>
+                <button
+                  onClick={() => { navigator.clipboard?.writeText(`${a.title}\n\n${a.content}`); }}
+                  className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 hover:text-brand-600"
+                >
+                  <Copy className="h-3 w-3" /> Metni kopyala
+                </button>
+              </div>
+            ))}
+          {!announcements.filter((a) => a.active !== false).length && (
+            <div className="md:col-span-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/40 p-8 text-center text-sm text-slate-400">
+              Henüz yayınlanmış duyuru yok. “Yönet” ile ilk duyurunuzu ekleyin.
+            </div>
+          )}
         </div>
       </div>
 

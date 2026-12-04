@@ -7,12 +7,12 @@ WORKDIR /app
 RUN apk add --no-cache python3 make g++
 
 COPY package*.json ./
-RUN npm install
+RUN npm install --no-audit --no-fund
 
 COPY . .
 RUN npm run build
 
-# Runner stage
+# Runner stage: reuse the already-installed node_modules (no second npm install)
 FROM node:22-alpine AS runner
 
 WORKDIR /app
@@ -24,16 +24,12 @@ ENV DATA_DIR=/app/data
 # ttf-dejavu: Turkish characters in generated PDF documents
 RUN apk add --no-cache ttf-dejavu
 
-COPY package*.json ./
-RUN apk add --no-cache --virtual .build-deps python3 make g++ \
-    && npm install --omit=dev \
-    && npm cache clean --force \
-    && apk del .build-deps
-
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/package.json ./package.json
 
 RUN mkdir -p /app/data
 
 EXPOSE 3000
 
-CMD ["npm", "start"]
+CMD ["node", "dist/server.cjs"]

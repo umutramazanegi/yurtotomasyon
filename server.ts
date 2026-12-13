@@ -1256,7 +1256,7 @@ async function startServer() {
     db.prepare('INSERT INTO ContactMessages (name, email, message, ip, createdAt) VALUES (?,?,?,?,?)').run(
       payload.name, payload.email, payload.message, req.ip || '', new Date().toISOString()
     );
-    const to = getSiteSetting('email') || 'info@polimersoft.com';
+    const to = 'info@polimersoft.com';
     try {
       await sendMail(
         to,

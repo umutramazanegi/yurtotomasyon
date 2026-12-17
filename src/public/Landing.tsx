@@ -52,6 +52,8 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [contactForm, setContactForm] = useState({ name: '', email: '', message: '' });
+  const [contactKvkk, setContactKvkk] = useState(false);
+  const [contactMarketing, setContactMarketing] = useState(false);
   const [contactCaptcha, setContactCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
   const [contactCaptchaKey, setContactCaptchaKey] = useState(0);
   const [contactState, setContactState] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -64,11 +66,17 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
       setContactState({ kind: 'err', text: 'Lütfen tüm alanları doldurun.' });
       return;
     }
+    if (!contactKvkk) {
+      setContactState({ kind: 'err', text: 'KVKK Aydınlatma Metni\'ni okuyup onaylamanız gerekir.' });
+      return;
+    }
     setContactLoading(true);
     try {
-      const res = await submitContact({ ...contactForm, ...contactCaptcha });
+      const res = await submitContact({ ...contactForm, kvkk: contactKvkk, marketing: contactMarketing, ...contactCaptcha });
       setContactState({ kind: 'ok', text: res.message || 'Mesajınız alındı.' });
       setContactForm({ name: '', email: '', message: '' });
+      setContactKvkk(false);
+      setContactMarketing(false);
       setContactCaptchaKey((k) => k + 1);
     } catch (err: any) {
       setContactState({ kind: 'err', text: err.message || 'Mesaj gönderilemedi.' });
@@ -509,6 +517,17 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
                 placeholder="Mesajınız"
                 className="w-full rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm text-navy-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
               />
+              <label className="flex items-start gap-2.5 rounded-xl border border-navy-900/10 bg-paper/60 p-3 text-xs leading-relaxed text-navy-600">
+                <input type="checkbox" checked={contactKvkk} onChange={(e) => setContactKvkk(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
+                <span>
+                  <button type="button" onClick={() => navigate('/kvkk')} className="font-semibold text-brand-600 underline-offset-2 hover:underline">{t('legal.kvkk')}</button>
+                  &apos;ni okudum; kişisel verilerimin talebimin değerlendirilmesi amacıyla işlenmesine onay veriyorum.
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 rounded-xl border border-navy-900/10 bg-paper/60 p-3 text-xs leading-relaxed text-navy-600">
+                <input type="checkbox" checked={contactMarketing} onChange={(e) => setContactMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
+                <span>Ürün, kampanya ve duyurular hakkında e-posta veya SMS ile bilgilendirilmek istiyorum. Bu izni dilediğim zaman geri alabileceğimi biliyorum.</span>
+              </label>
               <div className="rounded-xl border border-navy-900/10 bg-paper/60 p-3 [&_label]:text-navy-500 [&_input]:border-navy-900/15 [&_input]:bg-white [&_input]:text-navy-900 [&_input]:placeholder-navy-400">
                 <Captcha resetSignal={contactCaptchaKey} onChange={(v) => setContactCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />
               </div>

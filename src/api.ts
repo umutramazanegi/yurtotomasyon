@@ -74,6 +74,7 @@ export interface RegisterPayload extends CaptchaPayload {
   phone?: string;
   city?: string;
   kvkkAccepted: boolean;
+  marketingAccepted?: boolean;
 }
 
 export const register = (payload: RegisterPayload) =>
@@ -106,7 +107,7 @@ export const resetPassword = (identifier: string, code: string, password: string
     body: JSON.stringify({ identifier, code, password }),
   });
 
-export const submitContact = (payload: { name: string; email: string; message: string } & CaptchaPayload) =>
+export const submitContact = (payload: { name: string; email: string; message: string; kvkk: boolean; marketing: boolean } & CaptchaPayload) =>
   jsonFetch<{ ok: boolean; message: string }>(`${API_URL}/contact`, {
     method: 'POST',
     body: JSON.stringify(payload),

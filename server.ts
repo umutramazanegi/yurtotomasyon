@@ -410,6 +410,18 @@ ensureColumn('Users', 'business_phone', 'TEXT');
 ensureColumn('Users', 'business_city', 'TEXT');
 ensureColumn('Users', 'failed_count', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('Users', 'locked_until', 'TEXT');
+ensureColumn('Users', 'consent_marketing', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('Users', 'consent_at', 'TEXT');
+ensureColumn('Users', 'consent_source', 'TEXT');
+ensureColumn('Users', 'consent_ip', 'TEXT');
+ensureColumn('Users', 'unsubscribe_token', 'TEXT');
+ensureColumn('Users', 'unsubscribed_at', 'TEXT');
+ensureColumn('ContactMessages', 'consent_marketing', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('ContactMessages', 'consent_at', 'TEXT');
+ensureColumn('ContactMessages', 'consent_source', 'TEXT');
+ensureColumn('ContactMessages', 'consent_ip', 'TEXT');
+ensureColumn('ContactMessages', 'unsubscribe_token', 'TEXT');
+ensureColumn('ContactMessages', 'unsubscribed_at', 'TEXT');
 
 /* ------------------------------ Seed ------------------------------ */
 
@@ -424,7 +436,20 @@ const DEFAULT_SITE_SETTINGS: Record<string, string> = {
   about:
     'Polimersoft, apart ve yurt işletmelerinin günlük operasyonunu tek panelde toplayan bir yönetim yazılımıdır. Oda ve yatak takibinden taksitlere, giriş-çıkış kayıtlarından bakım taleplerine kadar işletmenin ihtiyaç duyduğu her şey aynı yerde durur. Amacımız, işletmecilere defter ve tablo karmaşası yerine sakin ve okunur bir çalışma alanı bırakmak.',
   kvkk_text:
-    '6698 sayılı Kişisel Verilerin Korunması Kanunu kapsamında veri sorumlusu Polimersoft’tur. Platform üzerinden işlenen kişisel veriler; barınma hizmetinin kurulması, sözleşmenin ifası, ödeme takibi ve yasal yükümlülüklerin yerine getirilmesi amacıyla işlenir. İlgili kişiler, Kanun’un 11. maddesi kapsamındaki haklarını info@polimersoft.com adresine yazarak kullanabilir. Veriler yalnızca hizmetin gerektirdiği süre boyunca ve yasal saklama süreleri kadar tutulur; üçüncü kişilerle reklam amacıyla paylaşılmaz.',
+    '6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") kapsamında bu aydınlatma metni, veri sorumlusu Polimersoft tarafından hazırlanmıştır.\n\n' +
+    '1. İşlenen Kişisel Veriler\n' +
+    'Kayıt ve iletişim formları ile platform kullanımı sırasında işletme adı, yetkili adı soyadı, kullanıcı adı, e-posta adresi, telefon numarası, şehir, şifre (geri döndürülemez biçimde hash\'lenir), IP adresi, oturum ve işlem güvenliği kayıtları; işletmenin sisteme eklediği misafir, oda, yatak, sözleşme ve ödeme verileri işlenir. Pazarlama amaçlı iletişim izni vermeniz hâlinde izin durumunuz, izin tarihi ve kaynağı da saklanır.\n\n' +
+    '2. İşleme Amaçları\n' +
+    'Veriler; barınma hizmetinin ve işletme hesabının yönetimi, sözleşmenin ifası, ödeme takibi, sistem güvenliği, destek taleplerinin yanıtlanması ve yasal yükümlülüklerin yerine getirilmesi amacıyla işlenir. Ayrı açık rızanız bulunması hâlinde ürün, kampanya ve duyuru bilgilendirmeleri için de kullanılabilir.\n\n' +
+    '3. Hukuki Sebepler\n' +
+    'Veriler; sözleşmenin kurulması veya ifası, veri sorumlusunun meşru menfaati ve yasal yükümlülüklerin yerine getirilmesi hukuki sebeplerine dayanılarak işlenir. Pazarlama amaçlı iletişim yalnızca açık rızanıza dayanır; rızanızı dilediğiniz zaman geri alabilirsiniz.\n\n' +
+    '4. Saklama Yeri ve Süresi\n' +
+    'Veriler, Türkiye\'de bulunan hizmet aldığımız sunucu altyapısı üzerinde barındırılır. Hesap ve hizmet verileri üyelik süresi boyunca ve hesap kapatıldıktan sonra en fazla 2 yıl, iletişim kayıtları talebin sonuçlanmasından itibaren en fazla 2 yıl, pazarlama iznine ilişkin kayıtlar izin geri alınana kadar saklanır; yasal saklama süreleri bunun dışındadır. Sürenin sonunda veriler silinir, yok edilir veya anonim hâle getirilir.\n\n' +
+    '5. Aktarım\n' +
+    'Kişisel verileriniz yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Barındırma, e-posta ve güvenlik altyapısı sağlayıcılarıyla yalnızca hizmetin gerektirdiği ölçüde ve gizlilik güvencesi altında paylaşılabilir.\n\n' +
+    '6. Haklarınız ve Başvuru\n' +
+    'KVKK madde 11 kapsamında verilerinize erişme, düzeltilmesini, silinmesini veya yok edilmesini talep etme, işlemeye itiraz etme ve kanuna aykırı işleme nedeniyle zararın giderilmesini talep etme haklarına sahipsiniz. Taleplerinizi info@polimersoft.com adresine iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.\n\n' +
+    'Veri sorumlusu: Polimersoft',
   cookie_policy_text:
     'Sitemizde oturum yönetimi ve güvenlik için zorunlu çerezler kullanılır. Onayınız hâlinde, deneyimi iyileştirmek amacıyla analitik çerezler de çalıştırılabilir. Çerez tercihlerinizi istediğiniz zaman sayfa altındaki “Çerez Ayarları” bağlantısından değiştirebilirsiniz. Zorunlu çerezler devre dışı bırakıldığında giriş gibi temel işlevler çalışmayabilir.',
   privacy_policy_text:
@@ -453,6 +478,12 @@ if ((db.prepare('SELECT COUNT(*) c FROM SiteSettings').get() as any).c === 0) {
 // Make sure any newly added default keys exist.
 for (const [k, v] of Object.entries(DEFAULT_SITE_SETTINGS)) {
   if (getSiteSetting(k) === undefined) upsertSiteSetting(k, v);
+}
+{
+  const cur = getSiteSetting('kvkk_text') || '';
+  if (cur.includes('veri sorumlusu Polimersoft') && !cur.includes('Saklama Yeri')) {
+    upsertSiteSetting('kvkk_text', DEFAULT_SITE_SETTINGS.kvkk_text);
+  }
 }
 
 function createProperty(input: {
@@ -1040,7 +1071,7 @@ async function startServer() {
     if (!(await verifyCaptcha(req))) {
       return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz veya süresi dolmuş.' });
     }
-    const { businessName, email, username, password, phone, city, kvkkAccepted } = req.body || {};
+    const { businessName, email, username, password, phone, city, kvkkAccepted, marketingAccepted } = req.body || {};
     if (!businessName || !email || !username || !password) {
       return res.status(400).json({ error: 'Eksik bilgi', message: 'İşletme adı, e-posta, kullanıcı adı ve şifre zorunlu.' });
     }
@@ -1055,7 +1086,7 @@ async function startServer() {
 
     const now = new Date().toISOString();
     const info = db
-      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, business_name, business_phone, business_city, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, business_name, business_phone, business_city, createdAt, consent_marketing, consent_at, consent_source, consent_ip, unsubscribe_token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(
         null,
         cleanEmail,
@@ -1068,7 +1099,12 @@ async function startServer() {
         cleanText(businessName, 160),
         cleanText(phone, 40),
         cleanText(city, 80),
-        now
+        now,
+        marketingAccepted === true ? 1 : 0,
+        new Date().toISOString(),
+        'website_register',
+        req.ip || null,
+        crypto.randomBytes(16).toString('hex')
       );
     const user = db.prepare('SELECT * FROM Users WHERE id = ?').get(Number(info.lastInsertRowid)) as any;
     const { code } = issueOtp(user);
@@ -1222,6 +1258,26 @@ async function startServer() {
 
   app.get('/api/plans', (_req, res) => res.json(PLAN_LIST));
 
+  app.get('/api/unsubscribe', (req, res) => {
+    const token = String(req.query.token || '');
+    let ok = false;
+    if (/^[a-f0-9]{32}$/.test(token)) {
+      const now = new Date().toISOString();
+      const u = db.prepare('UPDATE Users SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
+      const c = db.prepare('UPDATE ContactMessages SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
+      ok = u.changes > 0 || c.changes > 0;
+    }
+    const title = ok ? 'İzniniz kaldırıldı' : 'Bağlantı geçersiz';
+    const message = ok
+      ? 'Pazarlama amaçlı e-posta ve SMS gönderimlerinden çıkarıldınız. Teşekkür ederiz.'
+      : 'Bu çıkış bağlantısı geçersiz veya daha önce kullanılmış.';
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(ok ? 200 : 404).send(
+      `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;background:#f4f7fb;color:#0a1628;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0"><div style="background:#fff;border-radius:16px;padding:32px;max-width:420px;text-align:center"><h1 style="font-size:20px;margin:0 0 12px">${title}</h1><p style="font-size:14px;line-height:1.6;margin:0">${message}</p></div></body></html>`
+    );
+  });
+
   // Public read-only residence board.
   app.get('/api/public/board/:code', (req, res) => {
     const property = db
@@ -1245,16 +1301,18 @@ async function startServer() {
     if (!(await verifyCaptcha(req))) {
       return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz.' });
     }
-    const { name, email, message } = req.body || {};
+    const { name, email, message, kvkk, marketing } = req.body || {};
     if (!name || !email || !message) return res.status(400).json({ error: 'Eksik bilgi', message: 'Ad, e-posta ve mesaj zorunlu.' });
     if (!isValidEmail(String(email))) return res.status(400).json({ error: 'EMAIL', message: 'Geçerli bir e-posta girin.' });
+    if (kvkk !== true) return res.status(400).json({ error: 'KVKK', message: 'KVKK Aydınlatma Metni onayı gereklidir.' });
     const payload = {
       name: cleanText(name, 120),
       email: cleanText(email, 254),
       message: cleanText(message, 4000),
     };
-    db.prepare('INSERT INTO ContactMessages (name, email, message, ip, createdAt) VALUES (?,?,?,?,?)').run(
-      payload.name, payload.email, payload.message, req.ip || '', new Date().toISOString()
+    db.prepare('INSERT INTO ContactMessages (name, email, message, ip, createdAt, consent_marketing, consent_at, consent_source, consent_ip, unsubscribe_token) VALUES (?,?,?,?,?,?,?,?,?,?)').run(
+      payload.name, payload.email, payload.message, req.ip || '', new Date().toISOString(),
+      marketing === true ? 1 : 0, new Date().toISOString(), 'website_contact_form', req.ip || null, crypto.randomBytes(16).toString('hex')
     );
     const to = 'info@polimersoft.com';
     try {

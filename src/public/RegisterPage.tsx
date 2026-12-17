@@ -18,6 +18,7 @@ export default function RegisterPage({
   const { t } = useI18n();
   const [form, setForm] = useState({ businessName: '', username: '', email: '', phone: '', city: '', password: '' });
   const [kvkk, setKvkk] = useState(false);
+  const [marketing, setMarketing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [captcha, setCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
@@ -43,7 +44,7 @@ export default function RegisterPage({
     }
     setLoading(true);
     try {
-      const res = await register({ ...form, kvkkAccepted: kvkk, ...captcha });
+      const res = await register({ ...form, kvkkAccepted: kvkk, marketingAccepted: marketing, ...captcha });
       sessionStorage.setItem('pending_verify_email', res.email);
       onRegistered(res.email);
     } catch (err: any) {
@@ -86,6 +87,11 @@ export default function RegisterPage({
               {t('legal.kvkk')}
             </button>
           </span>
+        </label>
+
+        <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs leading-relaxed text-navy-100/70">
+          <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
+          <span>Ürün, kampanya ve duyurular hakkında e-posta veya SMS ile bilgilendirilmek istiyorum. Bu izni dilediğim zaman geri alabileceğimi biliyorum.</span>
         </label>
 
         <Captcha resetSignal={captchaKey} onChange={(v) => setCaptcha({ captchaToken: v.captchaToken, captchaAnswer: v.captchaAnswer })} />

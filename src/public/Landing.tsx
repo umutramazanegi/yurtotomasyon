@@ -442,6 +442,11 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
             })}
           </div>
           <p className="mt-6 text-center text-xs text-navy-100/50">{t('pricing.note')}</p>
+          <div className="mx-auto mt-5 max-w-3xl rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center text-[11px] leading-relaxed text-navy-100/70">
+            <strong className="text-white">Ön Bilgilendirme:</strong> Paket fiyatlarına KDV dahildir; fiyatlar TL cinsindendir. Hizmet dijitaldir, ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır. 6502 sayılı Kanun m.15/1-ğ uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; talebiniz üzerine uzatılır. Ayrıntılar için{' '}
+            <button type="button" onClick={() => navigate('/kvkk')} className="font-semibold text-brand-300 underline underline-offset-2">KVKK ve Ön Bilgilendirme</button>{' '}
+            metnine bakın.
+          </div>
         </div>
       </section>
 

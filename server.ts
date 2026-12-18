@@ -380,7 +380,32 @@ CREATE TABLE IF NOT EXISTS ContactMessages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT, email TEXT, message TEXT, ip TEXT, createdAt TEXT
 );
+CREATE TABLE IF NOT EXISTS AuditLogs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  property_id INTEGER,
+  user_id INTEGER,
+  action TEXT NOT NULL,
+  detail TEXT,
+  ip TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_prop ON AuditLogs(property_id, created_at);
 `);
+
+function auditLog(propertyId: number | null, userId: number | null, action: string, detail: string, ip?: string | null) {
+  try {
+    db.prepare('INSERT INTO AuditLogs (property_id, user_id, action, detail, ip, created_at) VALUES (?,?,?,?,?,?)').run(
+      propertyId ?? null,
+      userId ?? null,
+      action,
+      String(detail || '').slice(0, 800),
+      ip || null,
+      new Date().toISOString()
+    );
+  } catch {
+    /* log yazımı işlemi engellemez */
+  }
+}
 
 /* Indexes for tenant-scoped lookups and cleanup */
 db.exec(`
@@ -449,6 +474,8 @@ const DEFAULT_SITE_SETTINGS: Record<string, string> = {
     'Kişisel verileriniz yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Barındırma, e-posta ve güvenlik altyapısı sağlayıcılarıyla yalnızca hizmetin gerektirdiği ölçüde ve gizlilik güvencesi altında paylaşılabilir.\n\n' +
     '6. Haklarınız ve Başvuru\n' +
     'KVKK madde 11 kapsamında verilerinize erişme, düzeltilmesini, silinmesini veya yok edilmesini talep etme, işlemeye itiraz etme ve kanuna aykırı işleme nedeniyle zararın giderilmesini talep etme haklarına sahipsiniz. Taleplerinizi info@polimersoft.com adresine iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.\n\n' +
+    '7. Ön Bilgilendirme ve Abonelik Koşulları\n' +
+    'Paket fiyatları KDV dahildir ve Türk lirası cinsindendir. Hizmet dijitaldir; ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır ve panel erişiminiz açılır. 6502 sayılı Kanun m.15/1-ğ ve Mesafeli Sözleşmeler Yönetmeliği uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; süre bitiminde yenileme talebiniz üzerine uzatılır.\n\n' +
     'Veri sorumlusu: Polimersoft',
   cookie_policy_text:
     'Sitemizde oturum yönetimi ve güvenlik için zorunlu çerezler kullanılır. Onayınız hâlinde, deneyimi iyileştirmek amacıyla analitik çerezler de çalıştırılabilir. Çerez tercihlerinizi istediğiniz zaman sayfa altındaki “Çerez Ayarları” bağlantısından değiştirebilirsiniz. Zorunlu çerezler devre dışı bırakıldığında giriş gibi temel işlevler çalışmayabilir.',
@@ -481,7 +508,7 @@ for (const [k, v] of Object.entries(DEFAULT_SITE_SETTINGS)) {
 }
 {
   const cur = getSiteSetting('kvkk_text') || '';
-  if (cur.includes('veri sorumlusu Polimersoft') && !cur.includes('Saklama Yeri')) {
+  if (cur.includes('Polimersoft') && (!cur.includes('Saklama Yeri') || !cur.includes('Ön Bilgilendirme'))) {
     upsertSiteSetting('kvkk_text', DEFAULT_SITE_SETTINGS.kvkk_text);
   }
 }
@@ -1053,6 +1080,7 @@ async function startServer() {
     // constant-cost path for non-existent users
     const ok = user ? verifyPassword(String(password), user.password_hash) : (verifyPassword(String(password), DUMMY_HASH), false);
     if (!user || !ok) {
+      auditLog(user?.property_id ?? null, user?.id ?? null, 'auth.login.fail', `Başarısız giriş: ${String(identifier).slice(0, 80)}`, req.ip);
       return res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'Kullanıcı adı veya şifre hatalı.' });
     }
     if (user.status === 'disabled') return res.status(403).json({ error: 'DISABLED', message: 'Hesabınız devre dışı.' });
@@ -1064,6 +1092,7 @@ async function startServer() {
       if (prop?.status === 'suspended') return res.status(403).json({ error: 'SUSPENDED', message: 'İşletme hesabı askıya alınmış.' });
     }
     setSession(res, user);
+    auditLog(user.property_id ?? null, user.id ?? null, 'auth.login.ok', `Giriş: ${user.username || user.email}`, req.ip);
     res.json(mePayload(user));
   });
 
@@ -1258,6 +1287,12 @@ async function startServer() {
 
   app.get('/api/plans', (_req, res) => res.json(PLAN_LIST));
 
+  app.get('/api/super/audit-logs', requireSuper, (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 200, 1000);
+    const rows = db.prepare('SELECT * FROM AuditLogs ORDER BY id DESC LIMIT ?').all(limit);
+    res.json(rows);
+  });
+
   app.get('/api/unsubscribe', (req, res) => {
     const token = String(req.query.token || '');
     let ok = false;
@@ -1266,6 +1301,7 @@ async function startServer() {
       const u = db.prepare('UPDATE Users SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
       const c = db.prepare('UPDATE ContactMessages SET consent_marketing = 0, unsubscribed_at = ? WHERE unsubscribe_token = ?').run(now, token);
       ok = u.changes > 0 || c.changes > 0;
+      if (ok) auditLog(null, null, 'consent.unsubscribe', 'Pazarlama izni kaldırıldı', req.ip);
     }
     const title = ok ? 'İzniniz kaldırıldı' : 'Bağlantı geçersiz';
     const message = ok
@@ -1410,6 +1446,7 @@ async function startServer() {
     const me = (req as any).user;
     if (Number(req.params.id) === me.id) return res.status(400).json({ error: 'Kendi hesabınızı silemezsiniz.' });
     db.prepare('DELETE FROM Users WHERE id = ? AND property_id = ?').run(Number(req.params.id), pid);
+    auditLog(pid, me.id, 'team.delete', `Kullanıcı silindi: #${req.params.id}`, req.ip);
     res.json({ success: true });
   });
 
@@ -1651,6 +1688,7 @@ async function startServer() {
     db.prepare(
       'INSERT INTO Licenses (property_id, plan, startDate, endDate, maxBeds, maxBranches, note, createdAt) VALUES (?,?,?,?,?,?,?,?)'
     ).run(pid, def.key, start, endDate, def.maxBeds, def.maxBranches, cleanText(note, 300) || null, new Date().toISOString());
+    auditLog(pid, (req as any).user?.id ?? null, 'license.extend', `Lisans: ${def.key} ${duration} gün (bitiş ${endDate})`, req.ip);
     res.json({ success: true, license: licenseInfo(pid) });
   });
 

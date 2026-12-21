@@ -173,6 +173,22 @@ export default function SuperAdmin({
     setSettingsDirty(true);
   };
 
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const toggleMaintenance = async () => {
+    if (!settings || maintenanceBusy) return;
+    const next = settings.maintenance_mode === '1' ? '0' : '1';
+    setMaintenanceBusy(true);
+    try {
+      await superSaveSiteSettings({ maintenance_mode: next, maintenance_message: settings.maintenance_message || '' });
+      setSettings((s) => (s ? { ...s, maintenance_mode: next } : s));
+      flash('ok', next === '1' ? 'Bakım modu açıldı. Ziyaretçiler bakım ekranı görüyor.' : 'Bakım modu kapatıldı. Site yeniden yayında.');
+    } catch (e: any) {
+      flash('err', e.message);
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-paper">
       {/* top bar */}
@@ -315,6 +331,33 @@ export default function SuperAdmin({
             <div className="rounded-2xl border border-navy-900/10 bg-white p-6">
               <h2 className="font-display text-xl font-bold text-navy-900">Site &amp; Vitrin Ayarları</h2>
               <p className="mt-1 text-sm text-navy-500">Anasayfa, iletişim ve yasal metinler buradan yönetilir. Kod yazmanız gerekmez.</p>
+
+              <div className={`mt-5 rounded-2xl border p-4 ${settings?.maintenance_mode === '1' ? 'border-red-300 bg-red-50' : 'border-navy-900/10 bg-paper/60'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 font-display text-sm font-bold text-navy-900">
+                      Bakım Modu
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${settings?.maintenance_mode === '1' ? 'bg-red-600 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {settings?.maintenance_mode === '1' ? 'AÇIK' : 'KAPALI'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-navy-500">Açıkken ziyaretçiler bakım ekranı görür; süper admin paneli etkilenmez.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={toggleMaintenance}
+                    disabled={maintenanceBusy}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 ${settings?.maintenance_mode === '1' ? 'bg-navy-900 hover:bg-navy-800' : 'bg-amber-600 hover:bg-amber-700'}`}
+                  >
+                    {maintenanceBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {settings?.maintenance_mode === '1' ? 'Bakım Modunu Kapat' : 'Bakım Modunu Aç'}
+                  </button>
+                </div>
+                <div className="mt-3">
+                  <label className={labelCls}>Bakım mesajı</label>
+                  <textarea rows={2} className={inputCls} value={settings?.maintenance_message || ''} onChange={(e) => setSetting('maintenance_message', e.target.value)} />
+                </div>
+              </div>
 
               <div className="mt-6 grid gap-4 sm:grid-cols-2">
                 <div><label className={labelCls}>Site adı</label><input className={inputCls} value={settings?.siteName || ''} onChange={(e) => setSetting('siteName', e.target.value)} /></div>

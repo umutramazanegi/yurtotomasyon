@@ -45,8 +45,8 @@ npm start
 | `COOKIE_SECURE` | HTTPS arkasında `1` yapın |
 | `PDF_FONT` | Türkçe karakterli PDF font yolu (opsiyonel) |
 
-> **İlk süper admin:** kullanıcı adı `superadmin`, şifre `SUPER_ADMIN_PASSWORD` (varsayılan `Polimersoft.2587`). İlk girişten sonra değiştirin.
-> Demo işletme: kullanıcı adı `admin`, şifre `admin`.
+> **İlk süper admin:** kullanıcı adı `superadmin`, şifre `SUPER_ADMIN_PASSWORD` ortam değişkeninden okunur. Değişken tanımlı değilse rastgele bir şifre üretilir ve güvenlik gereği gösterilmez; ilk girişten sonra değiştirin.
+> Demo işletme (`SEED_DEMO=1`): kullanıcı adı `admin`, şifre `admin`.
 
 ## Dokploy / Docker
 

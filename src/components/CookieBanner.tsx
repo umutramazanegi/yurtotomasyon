@@ -12,7 +12,7 @@ export default function CookieBanner() {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [analytics, setAnalytics] = useState(true);
+  const [analytics, setAnalytics] = useState(false);
 
   useEffect(() => {
     if (!localStorage.getItem(KEY)) setVisible(true);

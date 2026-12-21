@@ -395,7 +395,7 @@ export default function SuperAdmin({
                 <div><label className={labelCls}>Kullanıcı adı (boşsa e-posta)</label><input className={inputCls} value={createForm.adminUsername} onChange={(e) => setCreateForm({ ...createForm, adminUsername: e.target.value })} /></div>
                 <div className="grid grid-cols-2 gap-3">
                   <div><label className={labelCls}>Ad soyad</label><input className={inputCls} value={createForm.adminFullName} onChange={(e) => setCreateForm({ ...createForm, adminFullName: e.target.value })} /></div>
-                  <div><label className={labelCls}>Şifre</label><input className={inputCls} value={createForm.adminPassword} onChange={(e) => setCreateForm({ ...createForm, adminPassword: e.target.value })} placeholder="Polimersoft.1" /></div>
+                  <div><label className={labelCls}>Şifre</label><input className={inputCls} value={createForm.adminPassword} onChange={(e) => setCreateForm({ ...createForm, adminPassword: e.target.value })} placeholder="Boş bırakılırsa rastgele üretilir" /></div>
                 </div>
               </div>
             </div>

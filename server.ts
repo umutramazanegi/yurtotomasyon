@@ -28,17 +28,46 @@ const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'apart.db');
 const IS_PROD = process.env.NODE_ENV === 'production';
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1' || IS_PROD;
 
-const SESSION_SECRET = process.env.SESSION_SECRET || (IS_PROD ? '' : 'dev-insecure-session-secret');
-if (!SESSION_SECRET) {
-  console.error('[FATAL] SESSION_SECRET is not set. Refusing to start in production without a session secret.');
-  process.exit(1);
-}
-if (IS_PROD && SESSION_SECRET.length < 24) {
-  console.error('[FATAL] SESSION_SECRET is too short (min 24 chars) for production.');
-  process.exit(1);
+let sessionSecretCache: string | null = null;
+function getSessionSecret(): string {
+  if (sessionSecretCache) return sessionSecretCache;
+  const secret = process.env.SESSION_SECRET || '';
+  if (!secret) {
+    throw new Error('SESSION_SECRET is not set. Refusing to start without a session secret.');
+  }
+  if (IS_PROD && secret.length < 24) {
+    throw new Error('SESSION_SECRET is too short (min 24 chars) for production.');
+  }
+  sessionSecretCache = secret;
+  return secret;
 }
 
-const SUPER_ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || 'Polimersoft.2587';
+const SECRET_PREFIX = 'enc:v1:';
+function encryptSecret(plain: string): string {
+  if (!plain || plain.startsWith(SECRET_PREFIX)) return plain;
+  const key = crypto.createHash('sha256').update(getSessionSecret()).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${SECRET_PREFIX}${iv.toString('base64url')}:${tag.toString('base64url')}:${ct.toString('base64url')}`;
+}
+function decryptSecret(stored: string): string {
+  if (!stored) return '';
+  if (!stored.startsWith(SECRET_PREFIX)) return stored;
+  try {
+    const [ivB64, tagB64, ctB64] = stored.slice(SECRET_PREFIX.length).split(':');
+    const key = crypto.createHash('sha256').update(getSessionSecret()).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64url')), decipher.final()]).toString('utf8');
+  } catch {
+    console.warn('[settings] smtp_pass çözülemedi; SMTP şifresi yeniden girilmelidir.');
+    return '';
+  }
+}
+
+let adminRandomPasswordWarned = false;
 const SUPER_ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || 'super@polimersoft.com';
 const APP_URL = process.env.APP_URL || '';
 
@@ -148,14 +177,14 @@ interface SessionUser {
 
 function signToken(payload: Record<string, unknown>): string {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 function verifyToken(token: string): any | null {
   try {
     const [body, sig] = token.split('.');
     if (!body || !sig) return null;
-    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+    const expected = crypto.createHmac('sha256', getSessionSecret()).update(body).digest('base64url');
     if (expected.length !== sig.length) return null;
     if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return null;
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -453,10 +482,10 @@ ensureColumn('ContactMessages', 'unsubscribed_at', 'TEXT');
 const DEFAULT_SITE_SETTINGS: Record<string, string> = {
   siteName: 'Polimersoft',
   siteSubtitle: 'Apart & Yurt Yönetim Sistemi',
-  whatsapp: '905000000000',
+  whatsapp: '905435073342',
   email: 'info@polimersoft.com',
-  phone: '+90 500 000 00 00',
-  address: 'İstanbul, Türkiye',
+  phone: '+90 543 507 33 42',
+  address: 'Gaziosmanpaşa, İstanbul',
   workingHours: 'Hafta içi 09:00 - 18:00',
   about:
     'Polimersoft, apart ve yurt işletmelerinin günlük operasyonunu tek panelde toplayan bir yönetim yazılımıdır. Oda ve yatak takibinden taksitlere, giriş-çıkış kayıtlarından bakım taleplerine kadar işletmenin ihtiyaç duyduğu her şey aynı yerde durur. Amacımız, işletmecilere defter ve tablo karmaşası yerine sakin ve okunur bir çalışma alanı bırakmak.',
@@ -471,11 +500,11 @@ const DEFAULT_SITE_SETTINGS: Record<string, string> = {
     '4. Saklama Yeri ve Süresi\n' +
     'Veriler, Türkiye\'de bulunan hizmet aldığımız sunucu altyapısı üzerinde barındırılır. Hesap ve hizmet verileri üyelik süresi boyunca ve hesap kapatıldıktan sonra en fazla 2 yıl, iletişim kayıtları talebin sonuçlanmasından itibaren en fazla 2 yıl, pazarlama iznine ilişkin kayıtlar izin geri alınana kadar saklanır; yasal saklama süreleri bunun dışındadır. Sürenin sonunda veriler silinir, yok edilir veya anonim hâle getirilir.\n\n' +
     '5. Aktarım\n' +
-    'Kişisel verileriniz yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Barındırma, e-posta ve güvenlik altyapısı sağlayıcılarıyla yalnızca hizmetin gerektirdiği ölçüde ve gizlilik güvencesi altında paylaşılabilir.\n\n' +
+    'Kişisel verileriniz yasal yükümlülükler dışında üçüncü kişilerle paylaşılmaz ve reklam amacıyla satılmaz. Barındırma, e-posta ve güvenlik altyapısı sağlayıcılarıyla yalnızca hizmetin gerektirdiği ölçüde ve gizlilik güvencesi altında paylaşılabilir. Sitede kullanılan Cloudflare Turnstile (CAPTCHA), Google Fonts ve WhatsApp gibi üçüncü taraf hizmetleri nedeniyle kişisel verileriniz yurt dışına aktarılabilir; bu aktarımlar KVKK’nın yurt dışına aktarım hükümleri ve uygun güvenceler kapsamında yapılır.\n\n' +
     '6. Haklarınız ve Başvuru\n' +
     'KVKK madde 11 kapsamında verilerinize erişme, düzeltilmesini, silinmesini veya yok edilmesini talep etme, işlemeye itiraz etme ve kanuna aykırı işleme nedeniyle zararın giderilmesini talep etme haklarına sahipsiniz. Taleplerinizi info@polimersoft.com adresine iletebilirsiniz; başvurular en geç 30 gün içinde yanıtlanır.\n\n' +
     '7. Ön Bilgilendirme ve Abonelik Koşulları\n' +
-    'Paket fiyatları KDV dahildir ve Türk lirası cinsindendir. Hizmet dijitaldir; ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır ve panel erişiminiz açılır. 6502 sayılı Kanun m.15/1-ğ ve Mesafeli Sözleşmeler Yönetmeliği uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; süre bitiminde yenileme talebiniz üzerine uzatılır.\n\n' +
+    'Sitede online ödeme veya checkout bulunmaz. Fiyatlar, KDV dahil tutarlar ve ön bilgilendirme satın alma öncesinde tarafınıza iletilir. Hizmet dijitaldir; ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır ve panel erişiminiz açılır. 6502 sayılı Kanun m.15/1-ğ ve Mesafeli Sözleşmeler Yönetmeliği uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; süre bitiminde yenileme talebiniz üzerine uzatılır. İptal ve iade taleplerinizi info@polimersoft.com adresine veya WhatsApp üzerinden iletebilirsiniz.\n\n' +
     'Veri sorumlusu: Polimersoft',
   cookie_policy_text:
     'Sitemizde oturum yönetimi ve güvenlik için zorunlu çerezler kullanılır. Onayınız hâlinde, deneyimi iyileştirmek amacıyla analitik çerezler de çalıştırılabilir. Çerez tercihlerinizi istediğiniz zaman sayfa altındaki “Çerez Ayarları” bağlantısından değiştirebilirsiniz. Zorunlu çerezler devre dışı bırakıldığında giriş gibi temel işlevler çalışmayabilir.',
@@ -490,9 +519,10 @@ const DEFAULT_SITE_SETTINGS: Record<string, string> = {
 };
 
 function upsertSiteSetting(key: string, value: string) {
+  const stored = key === 'smtp_pass' ? encryptSecret(value) : value;
   db.prepare(
     'INSERT INTO SiteSettings (keyName, value) VALUES (?, ?) ON CONFLICT(keyName) DO UPDATE SET value = excluded.value'
-  ).run(key, value);
+  ).run(key, stored);
 }
 function getSiteSetting(key: string): string | undefined {
   const row = db.prepare('SELECT value FROM SiteSettings WHERE keyName = ?').get(key) as any;
@@ -508,7 +538,7 @@ for (const [k, v] of Object.entries(DEFAULT_SITE_SETTINGS)) {
 }
 {
   const cur = getSiteSetting('kvkk_text') || '';
-  if (cur.includes('Polimersoft') && (!cur.includes('Saklama Yeri') || !cur.includes('Ön Bilgilendirme'))) {
+  if (cur.includes('Polimersoft') && (!cur.includes('Saklama Yeri') || !cur.includes('Ön Bilgilendirme') || !cur.includes('yurt dışına aktarılabilir'))) {
     upsertSiteSetting('kvkk_text', DEFAULT_SITE_SETTINGS.kvkk_text);
   }
 }
@@ -546,9 +576,14 @@ function createProperty(input: {
 
 if ((db.prepare('SELECT COUNT(*) c FROM Users').get() as any).c === 0) {
   const now = new Date().toISOString();
+  let initialPassword = process.env.SUPER_ADMIN_PASSWORD || '';
+  if (!initialPassword) {
+    initialPassword = crypto.randomBytes(18).toString('base64url');
+    console.warn('[seed] SUPER_ADMIN_PASSWORD tanımlı değil. İlk süper yönetici için rastgele bir şifre üretildi; lütfen SUPER_ADMIN_PASSWORD ortam değişkenini ayarlayın veya ilk girişten sonra şifreyi sıfırlayın.');
+  }
   db.prepare(
     'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)'
-  ).run(null, SUPER_ADMIN_EMAIL, 'superadmin', 'Polimersoft Süper Admin', 'super_admin', hashPassword(SUPER_ADMIN_PASSWORD), 'active', 1, now);
+  ).run(null, SUPER_ADMIN_EMAIL, 'superadmin', 'Polimersoft Süper Admin', 'super_admin', hashPassword(initialPassword), 'active', 1, now);
 }
 
 // Demo tenant is opt-in only (SEED_DEMO=1); production installs start clean.
@@ -634,7 +669,7 @@ function smtpConfig() {
   const host = process.env.SMTP_HOST || getSiteSetting('smtp_host') || '';
   const port = Number(process.env.SMTP_PORT || getSiteSetting('smtp_port') || 587);
   const user = process.env.SMTP_USER || getSiteSetting('smtp_user') || '';
-  const pass = process.env.SMTP_PASS || getSiteSetting('smtp_pass') || '';
+  const pass = process.env.SMTP_PASS || decryptSecret(getSiteSetting('smtp_pass') || '');
   const from = process.env.SMTP_FROM || getSiteSetting('smtp_from') || 'Polimersoft <info@polimersoft.com>';
   const secure = (process.env.SMTP_SECURE || getSiteSetting('smtp_secure') || '0') === '1';
   return { host, port, user, pass, from, secure };
@@ -732,7 +767,7 @@ function issueCaptcha(): { token: string; svg: string } {
   // prune expired
   db.prepare('DELETE FROM CaptchaTokens WHERE exp < ?').run(Date.now());
   const body = Buffer.from(JSON.stringify({ jti, exp })).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(body).digest('base64url');
   return { token: `${body}.${sig}`, svg: captchaSvg(a, b) };
 }
 
@@ -740,7 +775,7 @@ function consumeBuiltinCaptcha(token: string, answer: string): boolean {
   try {
     const [body, sig] = String(token || '').split('.');
     if (!body || !sig) return false;
-    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+    const expected = crypto.createHmac('sha256', getSessionSecret()).update(body).digest('base64url');
     if (expected.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return false;
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     if (!data.jti || !data.exp || data.exp < Date.now()) return false;
@@ -1282,7 +1317,10 @@ async function startServer() {
       if (/secret/i.test(r.keyName)) return;
       out[r.keyName] = r.value;
     });
-    res.json({ ...DEFAULT_SITE_SETTINGS, ...out });
+    const publicDefaults = Object.fromEntries(
+      Object.entries(DEFAULT_SITE_SETTINGS).filter(([k]) => !/^smtp_/i.test(k) && !/secret/i.test(k))
+    );
+    res.json({ ...publicDefaults, ...out });
   });
 
   app.get('/api/plans', (_req, res) => res.json(PLAN_LIST));
@@ -1355,7 +1393,7 @@ async function startServer() {
       await sendMail(
         to,
         `Polimersoft · Yeni iletişim mesajı (${payload.name})`,
-        `<p><strong>${payload.name}</strong> &lt;${payload.email}&gt; yazdı:</p><p>${payload.message.replace(/</g, '&lt;')}</p>`
+        `<p><strong>${payload.name}</strong> &lt;${payload.email}&gt; yazdı:</p><p>${payload.message.replace(/</g, '&lt;')}</p><p style="margin-top:24px;font-size:12px;color:#64748b">Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com</p>`
       );
     } catch (e) {
       console.error('[mail] contact send failed:', (e as Error).message);
@@ -1646,10 +1684,18 @@ async function startServer() {
     if (db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?)').get(username)) {
       return res.status(409).json({ error: 'Bu kullanıcı adı zaten kayıtlı.' });
     }
+    let initialPassword = typeof adminPassword === 'string' ? adminPassword : '';
+    if (!initialPassword) {
+      initialPassword = crypto.randomBytes(12).toString('base64url');
+      if (!adminRandomPasswordWarned) {
+        adminRandomPasswordWarned = true;
+        console.warn('[seed] Yeni işletme yöneticisi için şifre belirtilmedi; rastgele bir şifre üretildi. Şifre güvenlik gereği gösterilmez ve kaydedilmez; yönetici şifresini güvenli bir yolla iletin veya sıfırlayın.');
+      }
+    }
     const propId = createProperty({ name: cleanText(name, 160), email: String(email).trim(), phone, city, address, plan: plan || 'trial' });
     const info = db
       .prepare('INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, createdAt) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(propId, String(email).trim(), username, cleanText(adminFullName, 160) || `${name} Yöneticisi`, 'manager', hashPassword(String(adminPassword || 'Polimersoft.1')), 'active', 1, new Date().toISOString());
+      .run(propId, String(email).trim(), username, cleanText(adminFullName, 160) || `${name} Yöneticisi`, 'manager', hashPassword(initialPassword), 'active', 1, new Date().toISOString());
     res.status(201).json({ id: propId, adminUserId: Number(info.lastInsertRowid), username });
   });
 
@@ -1695,14 +1741,19 @@ async function startServer() {
   app.get('/api/super/site-settings', requireSuper, (_req, res) => {
     const rows = db.prepare('SELECT keyName, value FROM SiteSettings').all() as any[];
     const out: Record<string, string> = {};
-    rows.forEach((r) => (out[r.keyName] = r.value));
-    res.json({ ...DEFAULT_SITE_SETTINGS, ...out });
+    rows.forEach((r) => {
+      if (/^smtp_/i.test(r.keyName)) return;
+      if (/secret/i.test(r.keyName)) return;
+      out[r.keyName] = r.value;
+    });
+    res.json({ ...DEFAULT_SITE_SETTINGS, ...out, smtp_host: getSiteSetting('smtp_host') || '', smtp_port: getSiteSetting('smtp_port') || '', smtp_user: getSiteSetting('smtp_user') || '', smtp_from: getSiteSetting('smtp_from') || '', smtp_secure: getSiteSetting('smtp_secure') || '0', smtp_pass: '' });
   });
 
   app.put('/api/super/site-settings', requireSuper, (req, res) => {
     const body = req.body || {};
     for (const [k, v] of Object.entries(body)) {
       if (!/^[a-zA-Z0-9_]{1,60}$/.test(k)) continue;
+      if (k === 'smtp_pass' && (v === '' || v === undefined || v === null)) continue;
       if (typeof v === 'string' || typeof v === 'number') upsertSiteSetting(k, cleanText(v, 8000));
     }
     res.json({ success: true });
@@ -1726,6 +1777,11 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    // Never serve source maps publicly.
+    app.use((req, res, next) => {
+      if (/\.map$/i.test(req.path)) return res.status(404).end();
+      next();
+    });
     // Force UTF-8 charset on static text assets.
     app.use(
       express.static(distPath, {

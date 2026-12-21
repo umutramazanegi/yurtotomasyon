@@ -443,7 +443,7 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
           </div>
           <p className="mt-6 text-center text-xs text-navy-100/50">{t('pricing.note')}</p>
           <div className="mx-auto mt-5 max-w-3xl rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center text-[11px] leading-relaxed text-navy-100/70">
-            <strong className="text-white">Ön Bilgilendirme:</strong> Paket fiyatlarına KDV dahildir; fiyatlar TL cinsindendir. Hizmet dijitaldir, ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır. 6502 sayılı Kanun m.15/1-ğ uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; talebiniz üzerine uzatılır. Ayrıntılar için{' '}
+            <strong className="text-white">Ön Bilgilendirme:</strong> Sitede online ödeme veya checkout bulunmaz; fiyatlar, KDV dahil tutarlar ve ön bilgilendirme satın alma öncesinde tarafınıza iletilir. Hizmet dijitaldir, ödeme onaylandığında lisans hesabınıza elektronik olarak tanımlanır. 6502 sayılı Kanun m.15/1-ğ uyarınca dijital hizmetin ifasına başlandığı anda cayma hakkı kullanılamaz; ifaya başlanmamışsa 14 gün içinde iade edilir. Abonelik süre sonunda otomatik yenilenmez; talebiniz üzerine uzatılır. İptal ve iade taleplerinizi info@polimersoft.com veya WhatsApp üzerinden iletebilirsiniz. Ayrıntılar için{' '}
             <button type="button" onClick={() => navigate('/kvkk')} className="font-semibold text-brand-300 underline underline-offset-2">KVKK ve Ön Bilgilendirme</button>{' '}
             metnine bakın.
           </div>
@@ -526,7 +526,7 @@ export default function Landing({ navigate, settings, plans }: LandingProps) {
                 <input type="checkbox" checked={contactKvkk} onChange={(e) => setContactKvkk(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
                 <span>
                   <button type="button" onClick={() => navigate('/kvkk')} className="font-semibold text-brand-600 underline-offset-2 hover:underline">{t('legal.kvkk')}</button>
-                  &apos;ni okudum; kişisel verilerimin talebimin değerlendirilmesi amacıyla işlenmesine onay veriyorum.
+                  &apos;ni okudum, aydınlatıldım.
                 </span>
               </label>
               <label className="flex items-start gap-2.5 rounded-xl border border-navy-900/10 bg-paper/60 p-3 text-xs leading-relaxed text-navy-600">

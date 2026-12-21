@@ -181,9 +181,9 @@ export default function PublicApp({
           <div>
             <h3 className="font-display text-sm font-bold uppercase tracking-wide text-white">{t('footer.contact')}</h3>
             <ul className="mt-4 space-y-2.5 text-sm">
-              <li>{settings?.email}</li>
-              <li>{settings?.phone}</li>
-              <li>{settings?.address}</li>
+              <li>info@polimersoft.com</li>
+              <li>+90 543 507 33 42</li>
+              <li>Gaziosmanpaşa, İstanbul</li>
               <li>{settings?.workingHours}</li>
             </ul>
           </div>
@@ -191,7 +191,7 @@ export default function PublicApp({
         <div className="border-t border-white/10">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-5 py-5 text-xs text-navy-100/40 sm:flex-row sm:px-8">
             <p>© {new Date().getFullYear()} Polimersoft. {t('footer.rights')}</p>
-            <p>{settings?.siteSubtitle}</p>
+            <p>Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com</p>
           </div>
         </div>
       </footer>

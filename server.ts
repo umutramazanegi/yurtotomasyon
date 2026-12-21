@@ -1138,6 +1138,33 @@ async function startServer() {
   }
 
   /* --------------------- auth routes --------------------- */
+  // Polimersoft panelinden tek tıkla süper admin girişi (HMAC imzalı kısa ömürlü token)
+  app.get('/api/sso/enter', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    try {
+      const secret = process.env.SSO_SHARED_SECRET || '';
+      const token = String(req.query.token || '');
+      if (secret.length < 16 || !token) return res.status(404).send('SSO kapalı');
+      const [payload, sig] = token.split('.');
+      if (!payload || !sig) return res.status(400).send('Geçersiz token');
+      const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+      const a = Buffer.from(sig);
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).send('Geçersiz imza');
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { aud?: string; exp?: number };
+      const now = Math.floor(Date.now() / 1000);
+      if (data.aud !== 'apart' || typeof data.exp !== 'number' || data.exp < now) return res.status(403).send('Token süresi dolmuş');
+      const user = db.prepare("SELECT * FROM Users WHERE role = 'super_admin' AND status = 'active' ORDER BY id LIMIT 1").get() as any;
+      if (!user) return res.status(404).send('Süper admin bulunamadı');
+      setSession(res, user);
+      auditLog(user.property_id ?? null, user.id ?? null, 'auth.sso.ok', 'Polimersoft panelinden süper admin girişi', req.ip);
+      return res.redirect(302, '/super-admin');
+    } catch {
+      return res.status(400).send('SSO hatası');
+    }
+  });
+
   app.post('/api/auth/login', loginLimiter, async (req, res) => {
     if (!(await verifyCaptcha(req))) {
       return res.status(400).json({ error: 'CAPTCHA_FAILED', message: 'Güvenlik doğrulaması geçersiz veya süresi dolmuş. Lütfen tekrar deneyin.' });

@@ -148,6 +148,9 @@ export default function ForgotPasswordPage({ navigate }: { navigate: (p: string)
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> <span>{info}</span>
             </div>
           )}
+          <p className="text-[11px] leading-relaxed text-navy-100/50">
+            E-posta gelmediyse spam / gereksiz klasörünü kontrol etmeyi unutmayın.
+          </p>
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-navy-100/60">6 Haneli Kod</label>
             <input

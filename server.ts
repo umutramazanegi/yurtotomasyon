@@ -703,7 +703,7 @@ function otpEmailHtml(code: string): string {
           </div>
           <p style="font-size:12px;line-height:1.6;color:#94a3b8;margin:0">Bu kodu siz istemediyseniz bu e-postayı dikkate almayın. Hesabınıza erişim kodla sağlanır; kodu kimseyle paylaşmayın.</p>
         </td></tr>
-        <tr><td style="padding:18px 32px;background:#f8fafc;border-top:1px solid #eef2f7;font-size:11px;color:#94a3b8">Bu e-posta Polimersoft tarafından otomatik olarak gönderilmiştir.</td></tr>
+        <tr><td style="padding:18px 32px;background:#f8fafc;border-top:1px solid #eef2f7;font-size:11px;color:#94a3b8">Bu e-posta Polimersoft tarafından otomatik olarak gönderilmiştir.<br><span style="display:block;margin-top:6px">E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini (info@polimersoft.com) güvenli listeye ekleyebilirsiniz.</span></td></tr>
       </table>
     </td></tr>
   </table></body></html>`;
@@ -1453,7 +1453,7 @@ async function startServer() {
       await sendMail(
         to,
         `Polimersoft · Yeni iletişim mesajı (${payload.name})`,
-        `<p><strong>${payload.name}</strong> &lt;${payload.email}&gt; yazdı:</p><p>${payload.message.replace(/</g, '&lt;')}</p><p style="margin-top:24px;font-size:12px;color:#64748b">Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com</p>`
+        `<p><strong>${payload.name}</strong> &lt;${payload.email}&gt; yazdı:</p><p>${payload.message.replace(/</g, '&lt;')}</p><p style="margin-top:24px;font-size:12px;color:#64748b">Polimersoft · Gaziosmanpaşa, İstanbul · +90 543 507 33 42 · info@polimersoft.com</p><p style="margin-top:8px;font-size:12px;color:#64748b">E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini (info@polimersoft.com) güvenli listeye ekleyebilirsiniz.</p>`
       );
     } catch (e) {
       console.error('[mail] contact send failed:', (e as Error).message);

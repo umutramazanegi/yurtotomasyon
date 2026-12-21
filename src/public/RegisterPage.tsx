@@ -114,6 +114,9 @@ export default function RegisterPage({
         <p className="text-center text-[11px] text-navy-100/40">
           Kayıttan sonra e-posta adresinize 6 haneli bir doğrulama kodu göndereceğiz.
         </p>
+        <p className="text-center text-[11px] leading-relaxed text-navy-100/50">
+          E-posta gelmediyse spam / gereksiz klasörünü kontrol etmeyi unutmayın.
+        </p>
       </form>
     </AuthLayout>
   );

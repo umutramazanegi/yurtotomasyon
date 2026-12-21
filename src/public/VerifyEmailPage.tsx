@@ -160,6 +160,9 @@ export default function VerifyEmailPage({
         <p className="text-center text-[11px] text-navy-100/40">
           Kod 10 dakika geçerlidir. 5 hatalı denemeden sonra yeni kod istemeniz gerekir.
         </p>
+        <p className="text-center text-[11px] leading-relaxed text-navy-100/50">
+          E-posta gelmediyse spam / gereksiz klasörünü kontrol etmeyi unutmayın.
+        </p>
       </form>
     </AuthLayout>
   );

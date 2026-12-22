@@ -215,6 +215,22 @@ export interface AppUser {
   email_verified?: boolean;
 }
 
+export interface PlanRequest {
+  id: number;
+  property_id: number;
+  requested_plan: string;
+  request_type: 'upgrade' | 'downgrade';
+  note: string | null;
+  status: 'pending' | 'contacted' | 'closed';
+  admin_note: string | null;
+  created_at: string;
+  handled_at: string | null;
+  property_name?: string;
+  property_code?: string;
+  property_email?: string;
+  current_plan?: string;
+}
+
 export interface LicenseSummary {
   id?: number;
   plan: string;

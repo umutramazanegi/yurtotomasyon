@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2, Plus, RefreshCw, LogOut, CalendarPlus, PauseCircle, PlayCircle,
-  Search, Settings2, LayoutDashboard, Mail, Phone, MapPin, X, Loader2, CheckCircle2, AlertTriangle,
+  Search, Settings2, LayoutDashboard, Mail, Phone, MapPin, X, Loader2, CheckCircle2, AlertTriangle, BellRing, Trash2,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { useI18n } from '../i18n';
 import {
   superProperties, superCreateProperty, superExtendLicense, superSetStatus,
-  superSiteSettings, superSaveSiteSettings,
+  superSiteSettings, superSaveSiteSettings, superPlanRequests, superUpdatePlanRequest, superDeleteProperty,
 } from '../api';
-import type { SessionData, SiteSettings, SuperProperty } from '../types';
+import type { PlanRequest, SessionData, SiteSettings, SuperProperty } from '../types';
 
 const PLAN_OPTIONS = [
   { key: 'monthly', label: 'Aylık (30 gün)' },
@@ -54,8 +54,9 @@ export default function SuperAdmin({
   onLogout: () => void;
 }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'properties' | 'settings'>('properties');
+  const [tab, setTab] = useState<'properties' | 'requests' | 'settings'>('properties');
   const [rows, setRows] = useState<SuperProperty[]>([]);
+  const [planRequests, setPlanRequests] = useState<PlanRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -85,10 +86,43 @@ export default function SuperAdmin({
     }
   };
 
+  const loadRequests = async () => {
+    try {
+      setPlanRequests(await superPlanRequests());
+    } catch (e: any) {
+      flash('err', e.message);
+    }
+  };
+
   useEffect(() => {
     load();
+    loadRequests();
     superSiteSettings().then(setSettings).catch(() => {});
   }, []);
+
+  const updatePlanRequest = async (id: number, data: { status?: string; apply?: boolean }) => {
+    if (data.apply && !confirm('Bu talep onaylanacak ve işletmenin lisansı istenen pakete göre güncellenecek. Devam edilsin mi?')) return;
+    try {
+      await superUpdatePlanRequest(id, data);
+      flash('ok', data.apply ? 'Talep onaylandı ve lisans uygulandı.' : 'Talep güncellendi.');
+      await loadRequests();
+      await load();
+    } catch (e: any) {
+      flash('err', e.message);
+    }
+  };
+
+  const removeProperty = async (row: SuperProperty) => {
+    if (!confirm(`${row.name} işletmesi ve tüm verileri kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`)) return;
+    try {
+      await superDeleteProperty(row.id);
+      flash('ok', 'İşletme kalıcı olarak silindi.');
+      await load();
+      await loadRequests();
+    } catch (e: any) {
+      flash('err', e.message);
+    }
+  };
 
   const filtered = useMemo(
     () =>
@@ -205,6 +239,9 @@ export default function SuperAdmin({
             <button onClick={() => setTab('properties')} className={`rounded-xl px-3 py-2 text-sm font-semibold ${tab === 'properties' ? 'bg-white/10 text-white' : 'text-navy-100/60 hover:text-white'}`}>
               <LayoutDashboard className="mr-1.5 inline h-4 w-4" /> İşletmeler
             </button>
+            <button onClick={() => { setTab('requests'); loadRequests(); }} className={`rounded-xl px-3 py-2 text-sm font-semibold ${tab === 'requests' ? 'bg-white/10 text-white' : 'text-navy-100/60 hover:text-white'}`}>
+              <BellRing className="mr-1.5 inline h-4 w-4" /> Talepler{planRequests.filter((r) => r.status === 'pending').length ? ` (${planRequests.filter((r) => r.status === 'pending').length})` : ''}
+            </button>
             <button onClick={() => setTab('settings')} className={`rounded-xl px-3 py-2 text-sm font-semibold ${tab === 'settings' ? 'bg-white/10 text-white' : 'text-navy-100/60 hover:text-white'}`}>
               <Settings2 className="mr-1.5 inline h-4 w-4" /> Site Ayarları
             </button>
@@ -310,6 +347,13 @@ export default function SuperAdmin({
                               {r.status === 'active' ? <PauseCircle className="h-3.5 w-3.5" /> : <PlayCircle className="h-3.5 w-3.5" />}
                               {r.status === 'active' ? 'Askıya Al' : 'Aç'}
                             </button>
+                            <button
+                              onClick={() => removeProperty(r)}
+                              title="İşletmeyi kalıcı sil"
+                              className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -326,6 +370,81 @@ export default function SuperAdmin({
               </div>
             </div>
           </>
+        ) : tab === 'requests' ? (
+          <div>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-xl font-bold text-navy-900">Paket Değişikliği Talepleri</h2>
+                <p className="mt-1 text-sm text-navy-500">İşletmelerin yükseltme ve düşürme talepleri. Ödemeyi aldıktan sonra “Onayla ve uygula” ile lisansı güncelleyin.</p>
+              </div>
+              <button onClick={loadRequests} className="inline-flex items-center gap-1.5 rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm font-semibold text-navy-700 hover:bg-navy-900/5">
+                <RefreshCw className="h-4 w-4" /> Yenile
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-2xl border border-navy-900/10 bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[980px] text-sm">
+                  <thead className="bg-navy-900/[0.03] text-left text-xs uppercase tracking-wide text-navy-500">
+                    <tr>
+                      <th className="px-4 py-3">İşletme</th>
+                      <th className="px-4 py-3">İstenen</th>
+                      <th className="px-4 py-3">Mevcut</th>
+                      <th className="px-4 py-3">Not</th>
+                      <th className="px-4 py-3">Tarih</th>
+                      <th className="px-4 py-3">Durum</th>
+                      <th className="px-4 py-3 text-right">İşlem</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-navy-900/5">
+                    {planRequests.map((r) => (
+                      <tr key={r.id} className="hover:bg-navy-900/[0.02]">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-navy-900">{r.property_name}</p>
+                          <p className="font-mono text-[11px] text-navy-400">{r.property_code} · {r.property_email}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700">{r.requested_plan}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.request_type === 'downgrade' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700'}`}>
+                              {r.request_type === 'downgrade' ? 'Düşürme' : 'Yükseltme'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-navy-600">{r.current_plan || '—'}</td>
+                        <td className="max-w-[220px] px-4 py-3 text-xs text-navy-500">{r.note || '—'}</td>
+                        <td className="px-4 py-3 text-xs text-navy-400">{new Date(r.created_at).toLocaleString('tr-TR')}</td>
+                        <td className="px-4 py-3">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${r.status === 'pending' ? 'bg-amber-50 text-amber-700' : r.status === 'contacted' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600'}`}>
+                            {r.status === 'pending' ? 'Bekliyor' : r.status === 'contacted' ? 'İletişimde' : 'Kapatıldı'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {r.status !== 'closed' && (
+                            <button onClick={() => updatePlanRequest(r.id, { apply: true })} className="mr-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100">
+                              Onayla ve uygula
+                            </button>
+                          )}
+                          {r.status !== 'contacted' && r.status !== 'closed' && (
+                            <button onClick={() => updatePlanRequest(r.id, { status: 'contacted' })} className="mr-1 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100">
+                              İletişime geçtim
+                            </button>
+                          )}
+                          {r.status !== 'closed' && (
+                            <button onClick={() => updatePlanRequest(r.id, { status: 'closed' })} className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-200">
+                              Kapat
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {!planRequests.length && (
+                      <tr><td colSpan={7} className="px-4 py-10 text-center text-navy-400">Henüz talep yok.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
             <div className="rounded-2xl border border-navy-900/10 bg-white p-6">

@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   LayoutDashboard, Users, BedDouble, Utensils, CreditCard, Wrench, DoorOpen,
-  BarChart3, Megaphone, ShieldCheck, FileSignature, BellRing, LogOut,
+  BarChart3, Megaphone, ShieldCheck, FileSignature, BellRing, LogOut, UserCog,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import type { AppUser, LicenseSummary } from '../types';
@@ -25,6 +25,7 @@ const ALL_ITEMS: NavItem[] = [
   { id: 'announcements', name: 'Duyurular', icon: Megaphone },
   { id: 'cafeteria', name: 'Yemekhane', icon: Utensils },
   { id: 'team', name: 'Personel & Yetki', icon: ShieldCheck },
+  { id: 'account', name: 'Hesap & Paket', icon: UserCog },
 ];
 
 const ROLE_ACCESS: Record<string, string[]> = {

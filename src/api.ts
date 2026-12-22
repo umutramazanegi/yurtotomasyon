@@ -2,6 +2,7 @@ import type {
   SessionData,
   SiteSettings,
   PlanDef,
+  PlanRequest,
   SuperProperty,
   TeamUser,
 } from './types';
@@ -197,6 +198,18 @@ export const deleteItem = (endpoint: string, id: string) =>
 export const saveSetting = (keyName: string, value: any) =>
   jsonFetch(`${API_URL}/settings`, { method: 'POST', body: JSON.stringify({ keyName, value }) });
 
+/* --------------------------- account & plans --------------------------- */
+
+export const fetchPlanRequests = () => jsonFetch<PlanRequest[]>(`${API_URL}/plan-requests`);
+export const createPlanRequest = (plan: string, note?: string) =>
+  jsonFetch<{ success: boolean; request_type: 'upgrade' | 'downgrade' }>(`${API_URL}/plan-requests`, {
+    method: 'POST',
+    body: JSON.stringify({ plan, note }),
+  });
+export const cancelPlanRequest = () => jsonFetch<{ success: boolean }>(`${API_URL}/plan-requests`, { method: 'DELETE' });
+export const deleteAccount = () =>
+  jsonFetch<{ success: boolean }>(`${API_URL}/account`, { method: 'DELETE', body: JSON.stringify({ confirm: true }) });
+
 /* ------------------------------- team ------------------------------- */
 
 export const fetchTeam = () => jsonFetch<TeamUser[]>(`${API_URL}/team`);
@@ -217,6 +230,14 @@ export const superSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/super
 export const superSaveSiteSettings = (data: Partial<SiteSettings>) =>
   jsonFetch(`${API_URL}/super/site-settings`, { method: 'PUT', body: JSON.stringify(data) });
 export const superPropertyUsers = (id: number) => jsonFetch<TeamUser[]>(`${API_URL}/super/properties/${id}/users`);
+export const superPlanRequests = () => jsonFetch<PlanRequest[]>(`${API_URL}/super/plan-requests`);
+export const superUpdatePlanRequest = (id: number, data: { status?: string; apply?: boolean; admin_note?: string }) =>
+  jsonFetch<{ success: boolean; applied?: string }>(`${API_URL}/super/plan-requests/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+export const superDeleteProperty = (id: number) =>
+  jsonFetch<{ success: boolean }>(`${API_URL}/super/properties/${id}`, { method: 'DELETE' });
 
 /* ------------------------------- pdf ------------------------------- */
 

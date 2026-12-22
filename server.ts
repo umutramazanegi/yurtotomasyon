@@ -259,6 +259,44 @@ const PLANS: Record<string, PlanDef> = {
   yearly: { key: 'yearly', name: 'Yıllık', days: 365, maxBeds: -1, maxBranches: -1 },
 };
 const PLAN_LIST = Object.values(PLANS);
+const PLAN_ORDER = ['trial', 'monthly', 'quarterly', 'semiannual', 'yearly'];
+
+function planChangeType(current: string | null | undefined, requested: string): 'upgrade' | 'downgrade' | 'same' {
+  const cur = PLAN_ORDER.indexOf(current || 'trial');
+  const req = PLAN_ORDER.indexOf(requested);
+  if (req === cur) return 'same';
+  return req > cur ? 'upgrade' : 'downgrade';
+}
+
+function purgeTenantData(propertyId: number): void {
+  const tables = [
+    'Students',
+    'Rooms',
+    'Beds',
+    'Contracts',
+    'Payments',
+    'Expenses',
+    'Issues',
+    'MaintenanceRequests',
+    'Assets',
+    'StudentLogs',
+    'LeaveRequests',
+    'Announcements',
+    'MealMenu',
+    'MealLogs',
+    'Licenses',
+    'Settings',
+    'UpgradeRequests',
+    'AuditLogs',
+    'Users',
+  ];
+  db.transaction(() => {
+    for (const table of tables) {
+      db.prepare(`DELETE FROM ${table} WHERE property_id = ?`).run(propertyId);
+    }
+    db.prepare('DELETE FROM Properties WHERE id = ?').run(propertyId);
+  })();
+}
 
 function latestLicense(propertyId: number): any | null {
   return db.prepare('SELECT * FROM Licenses WHERE property_id = ? ORDER BY id DESC LIMIT 1').get(propertyId) || null;
@@ -419,6 +457,19 @@ CREATE TABLE IF NOT EXISTS AuditLogs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_prop ON AuditLogs(property_id, created_at);
+
+CREATE TABLE IF NOT EXISTS UpgradeRequests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  property_id INTEGER NOT NULL,
+  requested_plan TEXT NOT NULL,
+  request_type TEXT NOT NULL DEFAULT 'upgrade',
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT,
+  created_at TEXT NOT NULL,
+  handled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_upgrade_requests_prop ON UpgradeRequests(property_id, status);
 `);
 
 function auditLog(propertyId: number | null, userId: number | null, action: string, detail: string, ip?: string | null) {
@@ -1367,6 +1418,62 @@ async function startServer() {
     res.json({ license: licenseInfo(u.property_id) });
   });
 
+  /* --------------------- account termination & plan requests --------------------- */
+  app.delete('/api/account', requireAuth, (req, res) => {
+    const u = (req as any).user as SessionUser;
+    if (u.role !== 'manager') {
+      return res.status(403).json({ error: 'FORBIDDEN', message: 'Hesabı yalnızca işletme yöneticisi sonlandırabilir.' });
+    }
+    if (!u.property_id) return res.status(400).json({ error: 'NO_PROPERTY' });
+    if (req.body?.confirm !== true) {
+      return res.status(400).json({ error: 'CONFIRM_REQUIRED', message: 'Silme işleminin geri alınamayacağını onaylamanız gerekiyor.' });
+    }
+    const property = db.prepare('SELECT id FROM Properties WHERE id = ?').get(u.property_id);
+    if (!property) return res.status(404).json({ error: 'NOT_FOUND', message: 'Hesap bulunamadı.' });
+    purgeTenantData(u.property_id);
+    auditLog(null, null, 'account.delete', `Hesap kalıcı olarak silindi (property: ${u.property_id})`, req.ip);
+    clearSession(res);
+    res.json({ success: true });
+  });
+
+  app.get('/api/plan-requests', requireAuth, (req, res) => {
+    const u = (req as any).user as SessionUser;
+    if (!u.property_id) return res.json([]);
+    res.json(db.prepare('SELECT * FROM UpgradeRequests WHERE property_id = ? ORDER BY created_at DESC LIMIT 20').all(u.property_id));
+  });
+
+  app.post('/api/plan-requests', requireAuth, (req, res) => {
+    const u = (req as any).user as SessionUser;
+    if (u.role !== 'manager') {
+      return res.status(403).json({ error: 'FORBIDDEN', message: 'Paket değişikliği talebini yalnızca işletme yöneticisi gönderebilir.' });
+    }
+    if (!u.property_id) return res.status(400).json({ error: 'NO_PROPERTY' });
+    const plan = String(req.body?.plan || '');
+    if (!PLANS[plan]) return res.status(400).json({ error: 'INVALID_PLAN', message: 'Geçerli bir paket seçin.' });
+    if (plan === 'trial') return res.status(400).json({ error: 'INVALID_PLAN', message: 'Deneme paketine geri dönülemez.' });
+    const currentPlan = licenseInfo(u.property_id).plan;
+    const direction = planChangeType(currentPlan, plan);
+    if (direction === 'same') return res.status(400).json({ error: 'SAME_PLAN', message: 'Zaten bu pakettesiniz.' });
+    const note = cleanText(req.body?.note, 800) || null;
+    const now = new Date().toISOString();
+    const pending = db.prepare("SELECT id FROM UpgradeRequests WHERE property_id = ? AND status = 'pending' LIMIT 1").get(u.property_id) as any;
+    if (pending) {
+      db.prepare('UPDATE UpgradeRequests SET requested_plan = ?, request_type = ?, note = ?, created_at = ? WHERE id = ?')
+        .run(plan, direction, note, now, pending.id);
+    } else {
+      db.prepare('INSERT INTO UpgradeRequests (property_id, requested_plan, request_type, note, status, created_at) VALUES (?,?,?,?,?,?)')
+        .run(u.property_id, plan, direction, note, 'pending', now);
+    }
+    res.json({ success: true, request_type: direction });
+  });
+
+  app.delete('/api/plan-requests', requireAuth, (req, res) => {
+    const u = (req as any).user as SessionUser;
+    if (!u.property_id) return res.json({ success: true });
+    db.prepare("DELETE FROM UpgradeRequests WHERE property_id = ? AND status = 'pending'").run(u.property_id);
+    res.json({ success: true });
+  });
+
   /* --------------------- public site --------------------- */
   app.get('/api/site-settings', (_req, res) => {
     const rows = db.prepare('SELECT keyName, value FROM SiteSettings').all() as any[];
@@ -1821,6 +1928,62 @@ async function startServer() {
 
   app.get('/api/super/properties/:id/users', requireSuper, (req, res) => {
     res.json(db.prepare('SELECT id, username, email, fullName, role, status, email_verified, createdAt FROM Users WHERE property_id = ?').all(Number(req.params.id)) as any[]);
+  });
+
+  /* --------------------- super admin: plan requests --------------------- */
+  app.get('/api/super/plan-requests', requireSuper, (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT r.*, p.name AS property_name, p.code AS property_code, p.email AS property_email,
+                (SELECT l.plan FROM Licenses l WHERE l.property_id = r.property_id ORDER BY l.id DESC LIMIT 1) AS current_plan
+         FROM UpgradeRequests r JOIN Properties p ON p.id = r.property_id
+         ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'contacted' THEN 1 ELSE 2 END, r.created_at DESC
+         LIMIT 200`
+      )
+      .all();
+    res.json(rows);
+  });
+
+  app.put('/api/super/plan-requests/:id', requireSuper, (req, res) => {
+    const row = db.prepare('SELECT * FROM UpgradeRequests WHERE id = ?').get(Number(req.params.id)) as any;
+    if (!row) return res.status(404).json({ error: 'NOT_FOUND', message: 'Talep bulunamadı.' });
+    const adminNote = cleanText(req.body?.admin_note, 600) || null;
+    const now = new Date().toISOString();
+
+    if (req.body?.apply === true) {
+      const def = PLANS[row.requested_plan];
+      if (!def) return res.status(400).json({ error: 'INVALID_PLAN', message: 'Talepteki paket geçersiz.' });
+      const mode = req.body?.mode === 'extend' ? 'extend' : 'supersede';
+      let start = todayStr();
+      if (mode === 'extend') {
+        const cur = latestLicense(row.property_id);
+        if (cur && daysLeft(cur.endDate) > 0) start = cur.endDate;
+      }
+      const endDate = addDays(start, def.days);
+      db.prepare(
+        'INSERT INTO Licenses (property_id, plan, startDate, endDate, maxBeds, maxBranches, note, createdAt) VALUES (?,?,?,?,?,?,?,?)'
+      ).run(row.property_id, def.key, start, endDate, def.maxBeds, def.maxBranches, `Talep #${row.id}`, now);
+      auditLog(row.property_id, (req as any).user?.id ?? null, 'license.request.apply', `${def.key}/${mode} (talep #${row.id})`, req.ip);
+      db.prepare("UPDATE UpgradeRequests SET status = 'closed', admin_note = ?, handled_at = ? WHERE id = ?").run(adminNote, now, row.id);
+      return res.json({ success: true, applied: def.key });
+    }
+
+    const status = String(req.body?.status || '');
+    if (!['pending', 'contacted', 'closed'].includes(status)) {
+      return res.status(400).json({ error: 'INVALID_STATUS', message: 'Geçersiz durum.' });
+    }
+    db.prepare('UPDATE UpgradeRequests SET status = ?, admin_note = ?, handled_at = ? WHERE id = ?')
+      .run(status, adminNote, status === 'pending' ? null : now, row.id);
+    res.json({ success: true });
+  });
+
+  app.delete('/api/super/properties/:id', requireSuper, (req, res) => {
+    const pid = Number(req.params.id);
+    const property = db.prepare('SELECT id FROM Properties WHERE id = ?').get(pid);
+    if (!property) return res.status(404).json({ error: 'NOT_FOUND', message: 'İşletme bulunamadı.' });
+    purgeTenantData(pid);
+    auditLog(null, (req as any).user?.id ?? null, 'property.delete', `İşletme kalıcı olarak silindi (property: ${pid})`, req.ip);
+    res.json({ success: true });
   });
 
   /* --------------------- API 404 (never fall through to SPA) --------------------- */

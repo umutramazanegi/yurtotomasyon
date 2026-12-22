@@ -14,6 +14,7 @@ import Attendance from './Attendance';
 import Reports from './Reports';
 import Team from './Team';
 import Announcements from './Announcements';
+import Account from './Account';
 import * as api from '../api';
 import type {
   SessionData, Student, Room, Payment, Issue, Expense, Contract, Asset, MaintenanceRequest,
@@ -248,6 +249,8 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
             onUpdateMenu={async (m) => update('meal-menu', m.id, m)}
           />
         );
+      case 'account':
+        return <Account session={session} onLogout={onLogout} />;
       case 'team':
         return (
           <Team

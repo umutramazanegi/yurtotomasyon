@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, Loader2, UserPlus } from 'lucide-react';
 import AuthLayout from './AuthLayout';
+import GoogleButton, { AuthDivider } from './GoogleButton';
 import Captcha from '../components/Captcha';
 import { useI18n } from '../i18n';
 import { register } from '../api';
@@ -70,6 +71,9 @@ export default function RegisterPage({
       }
     >
       <form onSubmit={submit} className="space-y-3.5">
+        <GoogleButton />
+        <p className="text-center text-[11px] leading-relaxed text-navy-100/50">{t('auth.googleKvkk')}</p>
+        <AuthDivider />
         <input className={field} placeholder={`${t('register.business')} *`} value={form.businessName} onChange={set('businessName')} required />
         <div className="grid grid-cols-2 gap-3">
           <input className={field} placeholder={`${t('register.username')} *`} value={form.username} onChange={set('username')} autoComplete="username" required />

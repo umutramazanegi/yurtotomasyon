@@ -70,6 +70,10 @@ function decryptSecret(stored: string): string {
 let adminRandomPasswordWarned = false;
 const SUPER_ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || 'super@polimersoft.com';
 const APP_URL = process.env.APP_URL || '';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
+const OAUTH_STATE_COOKIE = 'g_oauth_state';
+const OAUTH_STATE_MAX_AGE = 10 * 60;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -242,6 +246,34 @@ function currentUser(req: express.Request): SessionUser | null {
   return user;
 }
 
+/* ------------------------------ Google OAuth helpers ------------------------------ */
+
+function oauthOrigin(req: express.Request): string {
+  if (APP_URL) return APP_URL.replace(/\/$/, '');
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = xfProto || req.protocol || (IS_PROD ? 'https' : 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function oauthStateCookie(state: string, maxAgeSec: number): string {
+  return `${OAUTH_STATE_COOKIE}=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${COOKIE_SECURE ? '; Secure' : ''}`;
+}
+
+function uniqueUsername(base: string): string {
+  let clean = String(base || '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  if (clean.length < 3) clean = `user${clean}`;
+  if (clean.length > 32) clean = clean.slice(0, 32);
+  let candidate = clean;
+  let n = 1;
+  while (db.prepare('SELECT 1 FROM Users WHERE lower(username) = lower(?)').get(candidate)) {
+    n += 1;
+    const suffix = String(n);
+    candidate = `${clean.slice(0, 40 - suffix.length)}${suffix}`;
+  }
+  return candidate;
+}
+
 /* ------------------------------ Licenses ------------------------------ */
 
 interface PlanDef {
@@ -340,6 +372,7 @@ CREATE TABLE IF NOT EXISTS Users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   property_id INTEGER,
   email TEXT,
+  google_id TEXT,
   username TEXT UNIQUE NOT NULL,
   fullName TEXT NOT NULL,
   role TEXT NOT NULL,
@@ -521,6 +554,8 @@ ensureColumn('Users', 'consent_source', 'TEXT');
 ensureColumn('Users', 'consent_ip', 'TEXT');
 ensureColumn('Users', 'unsubscribe_token', 'TEXT');
 ensureColumn('Users', 'unsubscribed_at', 'TEXT');
+ensureColumn('Users', 'google_id', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_users_google ON Users(google_id)');
 ensureColumn('ContactMessages', 'consent_marketing', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('ContactMessages', 'consent_at', 'TEXT');
 ensureColumn('ContactMessages', 'consent_source', 'TEXT');
@@ -1088,6 +1123,13 @@ async function startServer() {
     message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla mesaj. Lütfen daha sonra tekrar deneyin.' },
     keyGenerator: (req) => `${req.ip}`,
   });
+  const oauthCallbackLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'TOO_MANY_REQUESTS', message: 'Çok fazla Google giriş denemesi. Lütfen daha sonra tekrar deneyin.' },
+  });
   app.use('/api/', jsonLimiter(15 * 60 * 1000, 3000));
 
   /* --------------------- auth middleware --------------------- */
@@ -1213,6 +1255,159 @@ async function startServer() {
       return res.redirect(302, '/super-admin');
     } catch {
       return res.status(400).send('SSO hatası');
+    }
+  });
+
+  /* --------------------- Google OAuth (login + register) --------------------- */
+  const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+  const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+
+  app.get('/api/auth/google', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return res.redirect(302, '/login?oauth_error=disabled');
+    const redirectUri = `${oauthOrigin(req)}/api/auth/google/callback`;
+    const state = crypto.randomBytes(16).toString('base64url');
+    res.append('Set-Cookie', oauthStateCookie(state, OAUTH_STATE_MAX_AGE));
+    const query =
+      `client_id=${encodeURIComponent(GOOGLE_CLIENT_ID)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+      `&response_type=code` +
+      `&scope=${encodeURIComponent('openid email profile')}` +
+      `&state=${encodeURIComponent(state)}` +
+      `&prompt=select_account`;
+    return res.redirect(302, `${GOOGLE_AUTH_ENDPOINT}?${query}`);
+  });
+
+  app.get('/api/auth/google/callback', oauthCallbackLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const clearState = () => res.append('Set-Cookie', oauthStateCookie('', 0));
+    const fail = (code: string) => {
+      clearState();
+      return res.redirect(302, `/login?oauth_error=${encodeURIComponent(code)}`);
+    };
+    try {
+      if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return fail('disabled');
+      if (req.query.error) return fail('denied');
+      const state = String(req.query.state || '');
+      const cookieState = parseCookies(req)[OAUTH_STATE_COOKIE] || '';
+      const stateBuf = Buffer.from(state);
+      const cookieBuf = Buffer.from(cookieState);
+      if (!state || !cookieState || stateBuf.length !== cookieBuf.length || !crypto.timingSafeEqual(stateBuf, cookieBuf)) {
+        return fail('state');
+      }
+      const code = String(req.query.code || '');
+      if (!code) return fail('token');
+
+      const redirectUri = `${oauthOrigin(req)}/api/auth/google/callback`;
+      const form = new URLSearchParams({
+        code,
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      });
+      let idToken = '';
+      try {
+        const tokenRes = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        });
+        if (!tokenRes.ok) return fail('token');
+        const tokenData = (await tokenRes.json()) as any;
+        idToken = String(tokenData?.id_token || '');
+      } catch {
+        return fail('token');
+      }
+      if (!idToken) return fail('token');
+
+      let claims: any;
+      try {
+        const payloadPart = idToken.split('.')[1] || '';
+        claims = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
+      } catch {
+        return fail('token');
+      }
+      const sub = String(claims?.sub || '').trim();
+      const email = String(claims?.email || '').trim().toLowerCase();
+      if (!sub || !email || !isValidEmail(email) || claims?.email_verified !== true) return fail('email');
+      const displayName = cleanText(claims?.name, 160).trim() || email.split('@')[0];
+
+      let user = (db.prepare('SELECT * FROM Users WHERE google_id = ? LIMIT 1').get(sub) as any) || null;
+      if (!user) {
+        user = (db.prepare('SELECT * FROM Users WHERE lower(email) = lower(?) ORDER BY id LIMIT 1').get(email) as any) || null;
+      }
+
+      if (user) {
+        if (user.status === 'disabled') return fail('inactive');
+        if (user.property_id) {
+          const prop = db.prepare('SELECT status FROM Properties WHERE id = ?').get(user.property_id) as any;
+          if (prop?.status === 'suspended') return fail('inactive');
+        }
+        try {
+          if (user.status === 'pending') user = activateOnVerify(user);
+          if (!user.google_id) db.prepare('UPDATE Users SET google_id = ? WHERE id = ?').run(sub, user.id);
+          if (user.email_verified !== 1) db.prepare('UPDATE Users SET email_verified = 1 WHERE id = ?').run(user.id);
+          user = db.prepare('SELECT * FROM Users WHERE id = ?').get(user.id) as any;
+        } catch (e) {
+          console.error('[oauth] account link failed:', (e as Error).message);
+          return fail('signup');
+        }
+        if (!user || user.status !== 'active') return fail('inactive');
+      } else {
+        try {
+          const now = new Date().toISOString();
+          const businessName = cleanText(`${displayName} İşletmesi`, 160);
+          const username = uniqueUsername(email.split('@')[0]);
+          // Unverifiable placeholder: a scrypt hash of a random 256-bit secret nobody knows.
+          const placeholderHash = hashPassword(crypto.randomBytes(32).toString('base64url'));
+          const signup = db.transaction(() => {
+            const info = db
+              .prepare(
+                'INSERT INTO Users (property_id, email, username, fullName, role, password_hash, status, email_verified, business_name, business_phone, business_city, createdAt, consent_marketing, consent_at, consent_source, consent_ip, unsubscribe_token, google_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+              )
+              .run(
+                null,
+                email,
+                username,
+                displayName,
+                'manager',
+                placeholderHash,
+                'active',
+                1,
+                businessName,
+                '',
+                '',
+                now,
+                0,
+                now,
+                'google_oauth',
+                req.ip || null,
+                crypto.randomBytes(16).toString('hex'),
+                sub
+              );
+            const newId = Number(info.lastInsertRowid);
+            const propertyId = createProperty({ name: businessName, email, plan: 'trial' });
+            db.prepare('UPDATE Users SET property_id = ? WHERE id = ?').run(propertyId, newId);
+            return db.prepare('SELECT * FROM Users WHERE id = ?').get(newId) as any;
+          });
+          user = signup();
+        } catch (e) {
+          console.error('[oauth] signup failed:', (e as Error).message);
+          return fail('signup');
+        }
+        if (!user) return fail('signup');
+      }
+
+      setSession(res, user);
+      auditLog(user.property_id ?? null, user.id ?? null, 'auth.google.ok', `Google ile giriş: ${user.username || user.email}`, req.ip);
+      clearState();
+      return res.redirect(302, user.role === 'super_admin' ? '/super-admin' : '/');
+    } catch (e) {
+      console.error('[oauth] callback failed:', (e as Error).message);
+      return fail('signup');
     }
   });
 

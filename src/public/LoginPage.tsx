@@ -1,10 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, Eye, EyeOff, Lock, Loader2, LogIn, User, ShieldAlert } from 'lucide-react';
 import AuthLayout from './AuthLayout';
+import GoogleButton, { AuthDivider } from './GoogleButton';
 import Captcha from '../components/Captcha';
 import { useI18n } from '../i18n';
 import { login } from '../api';
 import type { SessionData } from '../types';
+
+const OAUTH_ERROR_KEYS: Record<string, string> = {
+  disabled: 'auth.oauth.disabled',
+  denied: 'auth.oauth.denied',
+  state: 'auth.oauth.state',
+  token: 'auth.oauth.token',
+  email: 'auth.oauth.email',
+  inactive: 'auth.oauth.inactive',
+  signup: 'auth.oauth.signup',
+};
+
+function readOauthErrorCode(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get('oauth_error');
+  } catch {
+    return null;
+  }
+}
 
 export default function LoginPage({
   navigate,
@@ -17,10 +36,22 @@ export default function LoginPage({
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    const code = readOauthErrorCode();
+    if (!code) return null;
+    return t(OAUTH_ERROR_KEYS[code] || 'auth.oauth.generic');
+  });
   const [loading, setLoading] = useState(false);
   const [captcha, setCaptcha] = useState({ captchaToken: '', captchaAnswer: '' });
   const [captchaKey, setCaptchaKey] = useState(0);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('oauth_error')) return;
+    params.delete('oauth_error');
+    const qs = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,6 +92,8 @@ export default function LoginPage({
       }
     >
       <form onSubmit={submit} className="space-y-4">
+        <GoogleButton />
+        <AuthDivider />
         <div>
           <label htmlFor="login-identifier" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-navy-100/60">
             {t('auth.identifier')}

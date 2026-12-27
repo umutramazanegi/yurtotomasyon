@@ -125,6 +125,21 @@ export const me = async (): Promise<SessionData | null> => {
   }
 };
 
+export const changePassword = (newPassword: string, currentPassword?: string) =>
+  jsonFetch<{ ok: boolean; mustChangePassword: boolean }>(`${API_URL}/auth/change-password`, {
+    method: 'POST',
+    body: JSON.stringify({ newPassword, ...(currentPassword ? { currentPassword } : {}) }),
+  });
+
+export const impersonationStart = (userId: number) =>
+  jsonFetch<{ ok: boolean; impersonation: { adminEmail: string; targetEmail: string; userName: string } }>(
+    `${API_URL}/impersonation/start`,
+    { method: 'POST', body: JSON.stringify({ userId }) }
+  );
+
+export const impersonationStop = () =>
+  jsonFetch<{ ok: boolean; redirect: string }>(`${API_URL}/impersonation/stop`, { method: 'POST', body: JSON.stringify({}) });
+
 /* --------------------------- public site --------------------------- */
 
 export const getSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/site-settings`);
@@ -249,6 +264,25 @@ export const superUpdatePlanRequest = (id: number, data: { status?: string; appl
   });
 export const superDeleteProperty = (id: number) =>
   jsonFetch<{ success: boolean }>(`${API_URL}/super/properties/${id}`, { method: 'DELETE' });
+
+export interface ResetPasswordPayload {
+  password?: string;
+  mustChangePassword?: boolean;
+  sendEmail?: boolean;
+  note?: string;
+}
+export interface ResetPasswordResult {
+  ok: boolean;
+  password: string;
+  emailSent?: boolean;
+  emailError?: string | null;
+  mustChangePassword?: boolean;
+}
+export const superResetPassword = (userId: number, payload: ResetPasswordPayload) =>
+  jsonFetch<ResetPasswordResult>(`${API_URL}/super/users/${userId}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 
 /* ------------------------------- pdf ------------------------------- */
 

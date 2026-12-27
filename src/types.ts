@@ -213,6 +213,7 @@ export interface AppUser {
   status?: string;
   password?: string;
   email_verified?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface PlanRequest {
@@ -270,12 +271,27 @@ export interface SuperProperty extends Property {
   rooms: number;
   bedCapacity: number;
   occupiedBeds: number;
+  adminUserId?: number | null;
+  adminUsername?: string | null;
+  adminFullName?: string | null;
+  adminEmail?: string | null;
+  adminPhone?: string | null;
+}
+
+export interface ImpersonationInfo {
+  adminId: number;
+  adminEmail: string;
+  targetEmail: string | null;
+  targetName: string;
+  expiresAt: number;
 }
 
 export interface SessionData {
   user: AppUser;
   property: Property | null;
   license: LicenseSummary | null;
+  mustChangePassword?: boolean;
+  impersonation?: ImpersonationInfo | null;
 }
 
 export interface SiteSettings {

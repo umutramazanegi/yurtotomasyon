@@ -136,6 +136,27 @@ function verifyPassword(pw: string, stored: string): boolean {
 // Constant-cost fallback to avoid user-enumeration timing on login.
 const DUMMY_HASH = hashPassword('polimersoft-dummy-password');
 
+/* Cryptographically strong human-friendly password: no 0/O/l/I, has upper+lower+digit+symbol. */
+function generateStrongPassword(length?: number): string {
+  const upper = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*()-_=+';
+  const all = upper + lower + digits + symbols;
+  const len = length ?? 12 + crypto.randomInt(0, 3); // 12-14 chars
+  const pick = (set: string) => set[crypto.randomInt(0, set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < len) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+function isSuperRole(role: unknown): boolean {
+  return role === 'super_admin' || role === 'superadmin';
+}
+
 /* 6-digit OTP: hashed at rest, never stored in plain text. */
 function generateOtp(): string {
   return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
@@ -177,6 +198,19 @@ interface SessionUser {
   property_id: number | null;
   status: string;
   email_verified: number;
+  must_change_password?: number;
+  session_version?: number;
+  business_phone?: string | null;
+}
+interface ImpersonationInfo {
+  adminId: number;
+  adminEmail: string;
+  exp: number;
+}
+interface AuthContext {
+  user: SessionUser;
+  imp: ImpersonationInfo | null;
+  data: any;
 }
 
 function signToken(payload: Record<string, unknown>): string {
@@ -219,9 +253,12 @@ function cookieFlags(maxAge: number): string[] {
   if (COOKIE_SECURE) flags.push('Secure');
   return flags;
 }
+function writeSessionCookie(res: express.Response, token: string, maxAge: number): void {
+  res.setHeader('Set-Cookie', [`${SESSION_COOKIE}=${token}; ${cookieFlags(maxAge).join('; ')}`]);
+}
 function setSession(res: express.Response, user: SessionUser): string {
   const maxAge = 60 * 60 * 24 * 14;
-  const token = signToken({ uid: user.id, exp: Date.now() + maxAge * 1000 });
+  const token = signToken({ uid: user.id, sv: user.session_version ?? 0, exp: Date.now() + maxAge * 1000 });
   const csrf = crypto.randomBytes(24).toString('base64url');
   res.setHeader('Set-Cookie', [
     `${SESSION_COOKIE}=${token}; ${cookieFlags(maxAge).join('; ')}`,
@@ -236,14 +273,25 @@ function clearSession(res: express.Response): void {
     `${CSRF_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`,
   ]);
 }
-function currentUser(req: express.Request): SessionUser | null {
+function authContext(req: express.Request): AuthContext | null {
   const token = parseCookies(req)[SESSION_COOKIE];
   if (!token) return null;
   const data = verifyToken(token);
   if (!data?.uid) return null;
   const user = db.prepare('SELECT * FROM Users WHERE id = ?').get(data.uid) as SessionUser | undefined;
   if (!user || user.status === 'disabled' || user.status === 'pending') return null;
-  return user;
+  if (Number(data.sv ?? 0) !== Number(user.session_version ?? 0)) return null;
+  let imp: ImpersonationInfo | null = null;
+  if (data.imp) {
+    const adminId = Number(data.imp.adminId);
+    const exp = Number(data.imp.exp);
+    if (!Number.isFinite(adminId) || !Number.isFinite(exp) || exp < Date.now() || exp > Number(data.exp)) return null;
+    imp = { adminId, adminEmail: String(data.imp.adminEmail || ''), exp };
+  }
+  return { user, imp, data };
+}
+function currentUser(req: express.Request): SessionUser | null {
+  return authContext(req)?.user ?? null;
 }
 
 /* ------------------------------ Google OAuth helpers ------------------------------ */
@@ -628,6 +676,18 @@ ensureColumn('Users', 'consent_ip', 'TEXT');
 ensureColumn('Users', 'unsubscribe_token', 'TEXT');
 ensureColumn('Users', 'unsubscribed_at', 'TEXT');
 ensureColumn('Users', 'google_id', 'TEXT');
+ensureColumn('Users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('Users', 'session_version', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(`CREATE TABLE IF NOT EXISTS AdminAuditLogs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id INTEGER,
+  actor_email TEXT,
+  target_id INTEGER,
+  action TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON AdminAuditLogs(target_id, created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_users_google ON Users(google_id)');
 ensureColumn('ContactMessages', 'consent_marketing', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('ContactMessages', 'consent_at', 'TEXT');
@@ -895,6 +955,44 @@ async function sendCodeEmail(email: string, subject: string, code: string): Prom
 
 async function sendOtpEmail(email: string, code: string): Promise<{ sent: boolean; dev?: boolean }> {
   return sendCodeEmail(email, 'Polimersoft · E-posta doğrulama kodunuz', code);
+}
+
+function escapeHtml(v: string): string {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+}
+
+function passwordResetEmailHtml(opts: { name: string; login: string; password: string; mustChange: boolean }): string {
+  const safeName = escapeHtml(opts.name || '');
+  const safeLogin = escapeHtml(opts.login);
+  const safePassword = escapeHtml(opts.password);
+  const changeWarning = opts.mustChange
+    ? `<p style="font-size:13px;line-height:1.6;color:#b8540c;background:#fff4ea;border:1px solid #ffe0c4;border-radius:10px;padding:12px 14px;margin:0 0 18px">İlk girişte şifrenizi değiştirmeniz gerekiyor. Panel sizden yeni bir şifre belirlemenizi isteyecek.</p>`
+    : '';
+  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,Helvetica,sans-serif;color:#0e1a2b">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;padding:32px 0">
+    <tr><td align="center">
+      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 10px 30px rgba(10,22,40,.08)">
+        <tr><td style="background:#0a1628;padding:26px 32px">
+          <span style="display:inline-block;font-size:20px;font-weight:800;color:#ffffff;letter-spacing:-.02em">Polimersoft</span>
+          <span style="display:block;font-size:10px;letter-spacing:.16em;color:#ffa14a;text-transform:uppercase;margin-top:4px">Apart &amp; Yurt</span>
+        </td></tr>
+        <tr><td style="padding:32px">
+          <h1 style="font-size:20px;margin:0 0 8px">Şifreniz sıfırlandı</h1>
+          <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px">Merhaba ${safeName}, hesabınızın şifresi yönetici tarafından sıfırlandı. Aşağıdaki bilgilerle giriş yapabilirsiniz.</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px">
+            <tr><td style="padding:6px 0;font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em">Giriş adresi</td></tr>
+            <tr><td style="padding:0 0 14px;font-size:15px;font-weight:700;color:#0a1628">${safeLogin}</td></tr>
+            <tr><td style="padding:6px 0;font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em">Geçici şifre</td></tr>
+            <tr><td style="padding:0"><div style="display:inline-block;background:#fff4ea;border:1px solid #ffe0c4;border-radius:12px;padding:14px 20px;font-size:22px;font-weight:800;letter-spacing:.08em;color:#b8540c;font-family:Consolas,Menlo,monospace">${safePassword}</div></td></tr>
+          </table>
+          ${changeWarning}
+          <p style="font-size:13px;line-height:1.6;color:#475569;margin:0 0 8px">Giriş sayfası: <a href="https://apart.polimersoft.com" style="color:#b8540c;font-weight:700">apart.polimersoft.com</a></p>
+          <p style="font-size:12px;line-height:1.6;color:#94a3b8;margin:0">Bu şifreyi kimseyle paylaşmayın. Bu işlemi siz istemediyseniz lütfen info@polimersoft.com adresinden bizimle iletişime geçin.</p>
+        </td></tr>
+        <tr><td style="padding:18px 32px;background:#f8fafc;border-top:1px solid #eef2f7;font-size:11px;color:#94a3b8">Bu e-posta Polimersoft tarafından otomatik olarak gönderilmiştir.<br><span style="display:block;margin-top:6px">E-postayı gelen kutunuzda göremiyorsanız spam / gereksiz klasörünü kontrol etmeyi unutmayın. Gönderen adresini (info@polimersoft.com) güvenli listeye ekleyebilirsiniz.</span></td></tr>
+      </table>
+    </td></tr>
+  </table></body></html>`;
 }
 
 /* CAPTCHA provider resolution */
@@ -1209,22 +1307,29 @@ async function startServer() {
   app.use('/api/', jsonLimiter(15 * 60 * 1000, 3000));
 
   /* --------------------- auth middleware --------------------- */
+  const mustChangePassword = (ctx: AuthContext) => ctx.user.must_change_password === 1 && !ctx.imp;
   const requireAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const user = currentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
-    (req as any).user = user;
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
+    if (mustChangePassword(ctx)) return res.status(403).json({ error: 'MUST_CHANGE_PASSWORD', message: 'Devam etmek için şifrenizi değiştirmeniz gerekiyor.' });
+    (req as any).user = ctx.user;
+    (req as any).imp = ctx.imp;
     next();
   };
   const requireSuper = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const user = currentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED' });
-    if (user.role !== 'super_admin') return res.status(403).json({ error: 'FORBIDDEN' });
-    (req as any).user = user;
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED' });
+    if (ctx.user.role !== 'super_admin') return res.status(403).json({ error: 'FORBIDDEN' });
+    if (mustChangePassword(ctx)) return res.status(403).json({ error: 'MUST_CHANGE_PASSWORD', message: 'Devam etmek için şifrenizi değiştirmeniz gerekiyor.' });
+    (req as any).user = ctx.user;
+    (req as any).imp = ctx.imp;
     next();
   };
   const requireTenant = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const user = currentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
+    const user = ctx.user;
+    if (mustChangePassword(ctx)) return res.status(403).json({ error: 'MUST_CHANGE_PASSWORD', message: 'Devam etmek için şifrenizi değiştirmeniz gerekiyor.' });
     if (user.email_verified !== 1) return res.status(403).json({ error: 'EMAIL_NOT_VERIFIED' });
     if (!user.property_id) return res.status(403).json({ error: 'NO_PROPERTY' });
     const property = db.prepare('SELECT * FROM Properties WHERE id = ?').get(user.property_id) as any;
@@ -1237,6 +1342,7 @@ async function startServer() {
       return res.status(403).json({ error: 'LICENSE_EXPIRED', message: 'Lisans süreniz doldu.', license: lic });
     }
     (req as any).user = user;
+    (req as any).imp = ctx.imp;
     (req as any).property = property;
     (req as any).license = lic;
     next();
@@ -1246,7 +1352,7 @@ async function startServer() {
     next();
   };
 
-  const mePayload = (user: SessionUser) => {
+  const mePayload = (user: SessionUser, imp: ImpersonationInfo | null = null) => {
     const property = user.property_id ? (db.prepare('SELECT * FROM Properties WHERE id = ?').get(user.property_id) as any) : null;
     const license = user.property_id ? licenseInfo(user.property_id) : null;
     return {
@@ -1261,6 +1367,10 @@ async function startServer() {
       },
       property,
       license,
+      mustChangePassword: user.must_change_password === 1 && !imp,
+      impersonation: imp
+        ? { adminId: imp.adminId, adminEmail: imp.adminEmail, targetEmail: user.email, targetName: user.fullName || user.username, expiresAt: imp.exp }
+        : null,
     };
   };
 
@@ -1665,7 +1775,7 @@ async function startServer() {
       }
       return res.status(400).json({ error: 'INVALID_OTP', message: `Kod hatalı. Kalan deneme: ${left}.` });
     }
-    db.prepare('UPDATE Users SET password_hash = ?, otp_hash = NULL, otp_attempts = 0, otp_expires_at = NULL WHERE id = ?').run(
+    db.prepare('UPDATE Users SET password_hash = ?, otp_hash = NULL, otp_attempts = 0, otp_expires_at = NULL, must_change_password = 0, session_version = session_version + 1 WHERE id = ?').run(
       hashPassword(String(password)),
       user.id
     );
@@ -1678,9 +1788,39 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', (req, res) => {
-    const user = currentUser(req);
-    if (!user) return res.status(401).json({ error: 'UNAUTHORIZED' });
-    res.json(mePayload(user));
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED' });
+    res.json(mePayload(ctx.user, ctx.imp));
+  });
+
+  // Change password for the signed-in user. Allowed while must_change_password = 1
+  // (currentPassword is optional then, required otherwise).
+  app.post('/api/auth/change-password', (req, res) => {
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı.' });
+    if (ctx.imp) return res.status(403).json({ error: 'IMPERSONATION_ACTIVE', message: 'Taklit oturumunda şifre değiştirilemez.' });
+    const user = ctx.user;
+    const { currentPassword, newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'WEAK', message: 'Yeni şifre en az 8 karakter olmalı.' });
+    }
+    const mustChange = user.must_change_password === 1;
+    if (!mustChange) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        return res.status(400).json({ error: 'CURRENT_PASSWORD_REQUIRED', message: 'Mevcut şifrenizi girin.' });
+      }
+      if (!verifyPassword(currentPassword, (user as any).password_hash)) {
+        return res.status(400).json({ error: 'INVALID_CURRENT_PASSWORD', message: 'Mevcut şifreniz hatalı.' });
+      }
+    }
+    db.prepare('UPDATE Users SET password_hash = ?, must_change_password = 0, session_version = session_version + 1 WHERE id = ?').run(
+      hashPassword(newPassword),
+      user.id
+    );
+    const fresh = db.prepare('SELECT * FROM Users WHERE id = ?').get(user.id) as SessionUser;
+    setSession(res, fresh);
+    auditLog(user.property_id ?? null, user.id, 'password.change', 'Kullanıcı şifresini değiştirdi', req.ip);
+    res.json({ ok: true, mustChangePassword: false });
   });
 
   app.get('/api/license', requireAuth, (req, res) => {
@@ -2106,14 +2246,27 @@ async function startServer() {
   });
 
   app.get('/api/super/properties', requireSuper, (_req, res) => {
-    const rows = (db.prepare('SELECT * FROM Properties ORDER BY id DESC').all() as any[]).map((p) => ({
-      ...p,
-      license: licenseInfo(p.id),
-      students: (db.prepare("SELECT COUNT(*) c FROM Students WHERE property_id = ? AND status = 'Aktif'").get(p.id) as any).c,
-      rooms: (db.prepare('SELECT COUNT(*) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
-      bedCapacity: (db.prepare('SELECT COALESCE(SUM(capacity),0) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
-      occupiedBeds: (db.prepare('SELECT COALESCE(SUM(currentCount),0) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
-    }));
+    const adminStmt = db.prepare(
+      `SELECT id, username, email, fullName, business_phone FROM Users
+       WHERE property_id = ? AND role NOT IN ('super_admin','superadmin')
+       ORDER BY CASE role WHEN 'manager' THEN 0 ELSE 1 END, id ASC LIMIT 1`
+    );
+    const rows = (db.prepare('SELECT * FROM Properties ORDER BY id DESC').all() as any[]).map((p) => {
+      const admin = adminStmt.get(p.id) as any;
+      return {
+        ...p,
+        license: licenseInfo(p.id),
+        students: (db.prepare("SELECT COUNT(*) c FROM Students WHERE property_id = ? AND status = 'Aktif'").get(p.id) as any).c,
+        rooms: (db.prepare('SELECT COUNT(*) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
+        bedCapacity: (db.prepare('SELECT COALESCE(SUM(capacity),0) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
+        occupiedBeds: (db.prepare('SELECT COALESCE(SUM(currentCount),0) c FROM Rooms WHERE property_id = ?').get(p.id) as any).c,
+        adminUserId: admin?.id ?? null,
+        adminUsername: admin?.username ?? null,
+        adminFullName: admin?.fullName ?? null,
+        adminEmail: admin?.email ?? null,
+        adminPhone: admin?.business_phone || p.phone || null,
+      };
+    });
     res.json(rows);
   });
 
@@ -2261,6 +2414,121 @@ async function startServer() {
 
   app.get('/api/super/properties/:id/users', requireSuper, (req, res) => {
     res.json(db.prepare('SELECT id, username, email, fullName, role, status, email_verified, createdAt FROM Users WHERE property_id = ?').all(Number(req.params.id)) as any[]);
+  });
+
+  /* --------------------- super admin: password reset & impersonation --------------------- */
+  app.post('/api/super/users/:id/reset-password', requireSuper, async (req, res) => {
+    const actor = (req as any).user as SessionUser;
+    const target = db.prepare('SELECT * FROM Users WHERE id = ?').get(Number(req.params.id)) as any;
+    if (!target) return res.status(404).json({ error: 'NOT_FOUND', message: 'Kullanıcı bulunamadı.' });
+    if (isSuperRole(target.role)) {
+      return res.status(403).json({ error: 'FORBIDDEN', message: 'Süper admin hesabının şifresi buradan sıfırlanamaz.' });
+    }
+    const body = req.body || {};
+    let newPassword: string;
+    if (typeof body.password === 'string' && body.password.length > 0) {
+      if (body.password.length < 8) return res.status(400).json({ error: 'WEAK', message: 'Şifre en az 8 karakter olmalı.' });
+      newPassword = body.password;
+    } else {
+      newPassword = generateStrongPassword();
+    }
+    const mustChange = body.mustChangePassword === false ? 0 : 1;
+    const sendEmail = body.sendEmail === true;
+    const note = cleanText(body.note, 500) || null;
+
+    db.prepare(
+      'UPDATE Users SET password_hash = ?, must_change_password = ?, session_version = session_version + 1, failed_count = 0, locked_until = NULL WHERE id = ?'
+    ).run(hashPassword(newPassword), mustChange, target.id);
+
+    let emailSent = false;
+    let emailError: string | null = null;
+    if (sendEmail) {
+      if (target.email && isValidEmail(String(target.email))) {
+        try {
+          const login = target.email || target.username;
+          const result = await sendMail(
+            String(target.email),
+            'Polimersoft · Şifreniz sıfırlandı',
+            passwordResetEmailHtml({ name: target.fullName || target.username, login, password: newPassword, mustChange: mustChange === 1 })
+          );
+          emailSent = result.sent === true;
+          if (!emailSent) emailError = 'SMTP_NOT_CONFIGURED';
+        } catch (e) {
+          emailError = 'SEND_FAILED';
+          console.error('[mail] password reset send failed:', (e as Error).message);
+        }
+      } else {
+        emailError = 'NO_EMAIL';
+      }
+    }
+
+    adminAuditLog(actor, target.id, 'password.reset', {
+      must_change: mustChange === 1,
+      email_sent: emailSent,
+      note,
+      target_email: target.email || null,
+      target_username: target.username || null,
+    });
+    auditLog(target.property_id ?? null, actor.id ?? null, 'password.reset', `Süper admin şifre sıfırladı: ${target.username || target.email}`, req.ip);
+    res.json({ ok: true, password: newPassword, emailSent, emailError, mustChangePassword: mustChange === 1 });
+  });
+
+  app.post('/api/impersonation/start', requireSuper, (req, res) => {
+    const admin = (req as any).user as SessionUser;
+    const targetId = Number(req.body?.userId);
+    if (!Number.isFinite(targetId)) return res.status(400).json({ error: 'INVALID_USER', message: 'Geçerli bir kullanıcı seçin.' });
+    const target = db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId) as SessionUser | undefined;
+    if (!target) return res.status(404).json({ error: 'NOT_FOUND', message: 'Kullanıcı bulunamadı.' });
+    if (isSuperRole(target.role)) return res.status(403).json({ error: 'FORBIDDEN', message: 'Süper admin hesabına kullanıcı olarak girilemez.' });
+    if (target.status === 'disabled' || target.status === 'pending') {
+      return res.status(400).json({ error: 'INACTIVE_USER', message: 'Pasif veya askıdaki kullanıcıyla giriş yapılamaz.' });
+    }
+    const maxAge = 60 * 60;
+    const exp = Date.now() + maxAge * 1000;
+    const token = signToken({
+      uid: target.id,
+      sv: target.session_version ?? 0,
+      exp,
+      imp: { adminId: admin.id, adminEmail: admin.email || admin.username, exp },
+    });
+    writeSessionCookie(res, token, maxAge);
+    adminAuditLog(admin, target.id, 'impersonation.start', {
+      admin_email: admin.email || admin.username,
+      target_email: target.email || null,
+      target_username: target.username || null,
+      expires_at: new Date(exp).toISOString(),
+    });
+    auditLog(target.property_id ?? null, admin.id, 'impersonation.start', `Süper admin kullanıcı olarak giriş yaptı: ${target.username || target.email}`, req.ip);
+    res.json({
+      ok: true,
+      impersonation: {
+        adminEmail: admin.email || admin.username,
+        targetEmail: target.email || target.username,
+        userName: target.fullName || target.username,
+      },
+    });
+  });
+
+  app.post('/api/impersonation/stop', (req, res) => {
+    const ctx = authContext(req);
+    if (!ctx) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Oturum bulunamadı veya süresi doldu.' });
+    if (!ctx.imp) return res.status(400).json({ error: 'NOT_IMPERSONATING', message: 'Aktif bir taklit oturumu yok.' });
+    if (ctx.imp.exp < Date.now()) return res.status(401).json({ error: 'IMPERSONATION_EXPIRED', message: 'Taklit oturumunun süresi doldu.' });
+    const admin = db.prepare('SELECT * FROM Users WHERE id = ?').get(ctx.imp.adminId) as SessionUser | undefined;
+    if (!admin || admin.role !== 'super_admin' || admin.status === 'disabled' || admin.status === 'pending') {
+      clearSession(res);
+      return res.status(403).json({ error: 'FORBIDDEN', message: 'Taklit eden süper admin hesabı artık geçerli değil.' });
+    }
+    const maxAge = 60 * 60 * 24 * 14;
+    const token = signToken({ uid: admin.id, sv: admin.session_version ?? 0, exp: Date.now() + maxAge * 1000 });
+    writeSessionCookie(res, token, maxAge);
+    adminAuditLog(admin, ctx.user.id, 'impersonation.stop', {
+      admin_email: admin.email || admin.username,
+      target_email: ctx.user.email || null,
+      target_username: ctx.user.username || null,
+    });
+    auditLog(ctx.user.property_id ?? null, admin.id, 'impersonation.stop', `Süper admin taklit oturumunu kapattı`, req.ip);
+    res.json({ ok: true, redirect: '/super-admin' });
   });
 
   /* --------------------- super admin: plan requests --------------------- */

@@ -2,14 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2, Plus, RefreshCw, LogOut, CalendarPlus, PauseCircle, PlayCircle,
   Search, Settings2, LayoutDashboard, Mail, Phone, MapPin, X, Loader2, CheckCircle2, AlertTriangle, BellRing, Trash2,
-  Sparkles, XCircle,
+  Sparkles, XCircle, KeyRound, LogIn, Copy, Check, Send, MessageCircle, ShieldCheck, UserRound,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { useI18n } from '../i18n';
 import {
   superProperties, superCreateProperty, superExtendLicense, superSetStatus,
   superSiteSettings, superSaveSiteSettings, superPlanRequests, superUpdatePlanRequest, superDeleteProperty,
-  superGrantTempAccess, superRevokeTempAccess,
+  superGrantTempAccess, superRevokeTempAccess, superResetPassword, impersonationStart,
 } from '../api';
 import type { PlanRequest, SessionData, SiteSettings, SuperProperty } from '../types';
 
@@ -61,6 +61,71 @@ const inputCls =
   'w-full rounded-xl border border-navy-900/15 bg-white px-3.5 py-2.5 text-sm text-navy-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
 const labelCls = 'mb-1.5 block text-xs font-bold uppercase tracking-wide text-navy-500';
 
+function randomIndex(max: number): number {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint32Array(1);
+    const limit = Math.floor(0xffffffff / max) * max;
+    let v = 0;
+    do {
+      crypto.getRandomValues(arr);
+      v = arr[0];
+    } while (v >= limit);
+    return v % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function generateSecurePassword(): string {
+  const upper = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*()-_=+';
+  const all = upper + lower + digits + symbols;
+  const len = 12 + randomIndex(3);
+  const pick = (set: string) => set[randomIndex(set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < len) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to legacy fallback */
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function whatsappNumber(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('90')) return digits;
+  if (digits.startsWith('0')) return '90' + digits.slice(1);
+  if (digits.length === 10) return '90' + digits;
+  return digits;
+}
+
 export default function SuperAdmin({
   session,
   onLogout,
@@ -89,6 +154,18 @@ export default function SuperAdmin({
 
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
+
+  const [resetFor, setResetFor] = useState<SuperProperty | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetMustChange, setResetMustChange] = useState(true);
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetBusy, setResetBusy] = useState<'reset' | 'email' | null>(null);
+  const [resetDone, setResetDone] = useState(false);
+  const [resetPw, setResetPw] = useState('');
+  const [resetCopied, setResetCopied] = useState(false);
+  const [resetMsg, setResetMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [resetEmailSent, setResetEmailSent] = useState<boolean | null>(null);
+  const [impBusyId, setImpBusyId] = useState<number | null>(null);
 
   const flash = (kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -238,6 +315,121 @@ export default function SuperAdmin({
       await load();
     } catch (e: any) {
       flash('err', e.message);
+    }
+  };
+
+  const openReset = (row: SuperProperty) => {
+    if (!row.adminUserId) {
+      flash('err', 'Bu işletmenin yönetici hesabı bulunamadı.');
+      return;
+    }
+    setResetFor(row);
+    setResetPassword(generateSecurePassword());
+    setResetPw('');
+    setResetDone(false);
+    setResetCopied(false);
+    setResetMsg(null);
+    setResetEmailSent(null);
+    setResetMustChange(true);
+    setResetPhone(row.adminPhone || row.phone || '');
+  };
+
+  const closeReset = () => {
+    if (resetBusy) return;
+    setResetFor(null);
+    setResetPw('');
+    setResetPassword('');
+    setResetMsg(null);
+    setResetDone(false);
+  };
+
+  const regeneratePassword = () => {
+    const pw = generateSecurePassword();
+    setResetPassword(pw);
+    setResetPw('');
+    setResetDone(false);
+    setResetCopied(false);
+    setResetEmailSent(null);
+    setResetMsg(null);
+  };
+
+  const copyPassword = async () => {
+    const value = resetPw || resetPassword;
+    if (!value) return;
+    const ok = await copyText(value);
+    if (ok) {
+      setResetCopied(true);
+      setTimeout(() => setResetCopied(false), 2000);
+    } else {
+      setResetMsg({ kind: 'err', text: 'Kopyalanamadı. Şifreyi elle seçip kopyalayın.' });
+    }
+  };
+
+  const runReset = async (sendEmail: boolean) => {
+    const row = resetFor;
+    if (!row || !row.adminUserId) return;
+    const manual = resetPassword.trim();
+    if (manual && manual.length < 8) {
+      setResetMsg({ kind: 'err', text: 'Şifre en az 8 karakter olmalı.' });
+      return;
+    }
+    setResetBusy(sendEmail ? 'email' : 'reset');
+    setResetMsg(null);
+    try {
+      const res = await superResetPassword(row.adminUserId, {
+        password: manual || undefined,
+        mustChangePassword: resetMustChange,
+        sendEmail,
+      });
+      const pw = res.password;
+      setResetPassword(pw);
+      setResetPw(pw);
+      setResetDone(true);
+      setResetCopied(false);
+      setResetEmailSent(sendEmail ? !!res.emailSent : null);
+      if (sendEmail) {
+        setResetMsg(
+          res.emailSent
+            ? { kind: 'ok', text: `Şifre sıfırlandı ve ${row.adminEmail || 'kullanıcının e-postasına'} gönderildi.` }
+            : { kind: 'ok', text: `Şifre sıfırlandı ancak e-posta gönderilemedi (${res.emailError || 'SMTP ayarı yok'}). Şifreyi elle iletin.` }
+        );
+      } else {
+        setResetMsg({ kind: 'ok', text: 'Şifre sıfırlandı. Aşağıdaki geçici şifreyi kullanıcıya güvenli bir yolla iletin.' });
+      }
+      flash('ok', 'Şifre sıfırlandı.');
+      await load();
+    } catch (err: any) {
+      setResetMsg({ kind: 'err', text: err?.message || 'Şifre sıfırlanamadı.' });
+    } finally {
+      setResetBusy(null);
+    }
+  };
+
+  const sendWhatsApp = () => {
+    if (!resetDone || !resetPw) return;
+    const phone = whatsappNumber(resetPhone);
+    if (!phone) {
+      setResetMsg({ kind: 'err', text: 'WhatsApp için geçerli bir telefon numarası girin.' });
+      return;
+    }
+    const message = `Merhaba, Polimersoft Apart hesabınızın şifresi sıfırlandı. Geçici şifreniz: ${resetPw}. İlk girişte şifrenizi değiştirmeniz gerekiyor. Giriş: https://apart.polimersoft.com`;
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const impersonate = async (row: SuperProperty) => {
+    if (!row.adminUserId) {
+      flash('err', 'Bu işletmenin yönetici hesabı bulunamadı.');
+      return;
+    }
+    const who = row.adminFullName || row.adminEmail || row.adminUsername || 'kullanıcı';
+    if (!confirm(`${who} hesabına süper admin olarak giriş yapılacak. En fazla 60 dakika sürecek ve işlem kayıt altına alınacak. Devam edilsin mi?`)) return;
+    setImpBusyId(row.id);
+    try {
+      await impersonationStart(row.adminUserId);
+      window.location.assign('/');
+    } catch (err: any) {
+      flash('err', err?.message || 'Kullanıcı olarak giriş yapılamadı.');
+      setImpBusyId(null);
     }
   };
 
@@ -419,6 +611,22 @@ export default function SuperAdmin({
                                 <Sparkles className="h-3.5 w-3.5" /> Tüm Özellikleri Aç
                               </button>
                             )}
+                            <button
+                              onClick={() => openReset(r)}
+                              disabled={!r.adminUserId}
+                              title={r.adminUserId ? 'Kullanıcının şifresini sıfırla' : 'Bu işletmenin yönetici hesabı bulunamadı'}
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" /> Şifre Sıfırla
+                            </button>
+                            <button
+                              onClick={() => impersonate(r)}
+                              disabled={!r.adminUserId || impBusyId === r.id}
+                              title={r.adminUserId ? 'Bu kullanıcının panelini süper admin olarak gör' : 'Bu işletmenin yönetici hesabı bulunamadı'}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {impBusyId === r.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />} Kullanıcı Olarak Giriş Yap
+                            </button>
                             <button
                               onClick={() => { setLicenseFor(r); setLicenseForm({ plan: 'monthly', days: '', note: '' }); }}
                               className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100"
@@ -699,6 +907,137 @@ export default function SuperAdmin({
               {tempBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Tüm özellikleri aç
             </button>
           </form>
+        </Modal>
+      )}
+
+      {resetFor && (
+        <Modal title={`Şifre Sıfırla — ${resetFor.name}`} onClose={closeReset}>
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-navy-900/10 bg-paper/70 p-3 text-sm text-navy-600">
+            <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-navy-400" />
+            <div className="min-w-0">
+              <p className="font-semibold text-navy-900">{resetFor.adminFullName || resetFor.adminUsername || 'Yönetici'}</p>
+              <p className="truncate text-xs text-navy-500">{resetFor.adminEmail || 'E-posta kayıtlı değil'} · @{resetFor.adminUsername || '—'}</p>
+            </div>
+          </div>
+          <div className="space-y-4">
+            <div>
+              <label className={labelCls}>Yeni şifre</label>
+              <div className="flex gap-2">
+                <input
+                  className={`${inputCls} font-mono`}
+                  value={resetPassword}
+                  onChange={(e) => { setResetPassword(e.target.value); setResetPw(''); setResetDone(false); setResetEmailSent(null); }}
+                  placeholder="En az 8 karakter"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  onClick={copyPassword}
+                  title="Tek tıkla kopyala"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-navy-900/15 bg-white px-3 py-2.5 text-xs font-bold text-navy-700 hover:bg-navy-900/5"
+                >
+                  {resetCopied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                  {resetCopied ? 'Kopyalandı' : 'Kopyala'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={regeneratePassword}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Otomatik Güvenli Şifre Oluştur
+              </button>
+              <p className="mt-1.5 text-[11px] text-navy-400">12-14 karakter; 0, O, l, I karışmayan büyük/küçük harf, rakam ve sembol içerir.</p>
+            </div>
+
+            {resetDone && resetPw && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">Geçici şifre (yalnızca bir kez gösterilir)</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-3 py-2 font-mono text-sm font-bold text-navy-900">{resetPw}</code>
+                  <button
+                    type="button"
+                    onClick={copyPassword}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    {resetCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {resetCopied ? 'Kopyalandı' : 'Kopyala'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className={labelCls}>Telefon (WhatsApp)</label>
+              <div className="relative">
+                <Phone className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-navy-400" />
+                <input
+                  className={`${inputCls} pl-9`}
+                  value={resetPhone}
+                  onChange={(e) => setResetPhone(e.target.value)}
+                  placeholder="905XXXXXXXXX"
+                  inputMode="tel"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 rounded-xl border border-navy-900/10 bg-paper/60 p-3 text-sm text-navy-700">
+              <input
+                type="checkbox"
+                checked={resetMustChange}
+                onChange={(e) => setResetMustChange(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-brand-500"
+              />
+              <span>
+                <span className="font-semibold">İlk girişte şifresini değiştirmeye zorla</span>
+                <span className="mt-0.5 block text-xs text-navy-500">Kullanıcı giriş yaptığında yeni şifre belirlemeden panele geçemez.</span>
+              </span>
+            </label>
+
+            {resetMsg && (
+              <div className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-sm ${resetMsg.kind === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+                {resetMsg.kind === 'ok' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
+                <span>{resetMsg.text}</span>
+              </div>
+            )}
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => runReset(false)}
+                disabled={resetBusy !== null}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy-900 py-3 text-sm font-bold text-white hover:bg-navy-800 disabled:opacity-60"
+              >
+                {resetBusy === 'reset' ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                {resetDone ? 'Şifreyi Yeniden Sıfırla' : 'Şifreyi Sıfırla'}
+              </button>
+              <button
+                type="button"
+                onClick={() => runReset(true)}
+                disabled={resetBusy !== null}
+                title={resetFor.adminEmail ? `${resetFor.adminEmail} adresine gönder` : 'Kayıtlı e-posta yok'}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-3 text-sm font-bold text-navy-950 hover:bg-brand-400 disabled:opacity-60"
+              >
+                {resetBusy === 'email' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                E-posta ile Gönder
+              </button>
+              <button
+                type="button"
+                onClick={sendWhatsApp}
+                disabled={!resetDone || !resetPw}
+                title={resetDone ? 'WhatsApp üzerinden şifreyi gönder' : 'Önce şifreyi sıfırlayın'}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40 sm:col-span-2"
+              >
+                <MessageCircle className="h-4 w-4" /> WhatsApp'tan Gönder
+              </button>
+            </div>
+            {resetEmailSent === false && resetDone && (
+              <p className="flex items-start gap-1.5 text-xs text-amber-700">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" /> E-posta gönderilemedi; WhatsApp veya kopyalama ile iletin.
+              </p>
+            )}
+          </div>
         </Modal>
       )}
 

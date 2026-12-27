@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Mail, Lock, KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { AlertTriangle, Mail, Lock, KeyRound, Loader2, RefreshCw, Sparkles, ShieldAlert, ArrowLeft } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Overview from './Overview';
 import Students from './Students';
@@ -21,8 +21,17 @@ import type {
   LeaveRequest, Announcement, MealMenu, MealLog, StudentLog, TeamUser,
 } from '../types';
 
-export default function Dashboard({ session, onLogout }: { session: SessionData; onLogout: () => void }) {
+export default function Dashboard({
+  session,
+  onLogout,
+  onStopImpersonation,
+}: {
+  session: SessionData;
+  onLogout: () => void;
+  onStopImpersonation?: () => void | Promise<void>;
+}) {
   const [activeTab, setActiveTab] = useState('overview');
+  const [stopBusy, setStopBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +131,19 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+  };
+
+  const imp = session.impersonation;
+  const impActive = !!imp && now < imp.expiresAt;
+  const impRemainingMin = impActive ? Math.max(1, Math.ceil((imp!.expiresAt - now) / 60000)) : 0;
+  const stopImpersonation = async () => {
+    if (stopBusy || !onStopImpersonation) return;
+    setStopBusy(true);
+    try {
+      await onStopImpersonation();
+    } finally {
+      setStopBusy(false);
+    }
   };
 
   const license = session.license;
@@ -320,6 +342,27 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
       />
 
       <main className="relative flex-1 overflow-y-auto">
+        {impActive && (
+          <div className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 bg-red-600 px-5 py-3 text-sm font-semibold text-white shadow-lg">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 shrink-0" />
+              <span>
+                Süper Admin olarak <strong>{imp!.targetName || imp!.targetEmail}</strong> hesabını görüntülüyorsunuz.
+                <span className="ml-2 hidden text-xs font-medium text-red-100 sm:inline">
+                  ({imp!.adminEmail} · kalan {impRemainingMin} dk)
+                </span>
+              </span>
+            </div>
+            <button
+              onClick={stopImpersonation}
+              disabled={stopBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60"
+            >
+              {stopBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowLeft className="h-3.5 w-3.5" />}
+              Süper Admin Paneline Dön
+            </button>
+          </div>
+        )}
         {tempActive && (
           <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 px-5 py-2.5 text-sm text-amber-900">
             <Sparkles className="h-4 w-4 shrink-0 text-amber-600" />

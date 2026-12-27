@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Mail, Lock, KeyRound, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Mail, Lock, KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Overview from './Overview';
 import Students from './Students';
@@ -26,6 +26,7 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const [students, setStudents] = useState<Student[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -90,6 +91,11 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
     load();
   }, [load]);
 
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const create = async (endpoint: string, payload: any) => {
     await api.createItem(endpoint, payload);
     await load(true);
@@ -119,8 +125,14 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
   };
 
   const license = session.license;
-  const expired = !!license?.expired || error === 'LICENSE_EXPIRED';
-  const warn = license && !license.expired && license.daysRemaining <= 5;
+  const tempUntilMs = license?.tempFullAccessUntil ? new Date(license.tempFullAccessUntil).getTime() : 0;
+  const tempRemainingMs = Number.isFinite(tempUntilMs) ? tempUntilMs - now : 0;
+  const tempActive = !!license?.hasFullAccess && tempRemainingMs > 0;
+  const tempTotalMinutes = tempActive ? Math.max(1, Math.ceil(tempRemainingMs / 60000)) : 0;
+  const tempHours = Math.floor(tempTotalMinutes / 60);
+  const tempMinutes = tempTotalMinutes % 60;
+  const expired = (!tempActive && !!license?.expired) || error === 'LICENSE_EXPIRED';
+  const warn = license && !license.expired && !tempActive && license.daysRemaining <= 5;
 
   const download = async (url: string, filename: string) => {
     try {
@@ -308,6 +320,14 @@ export default function Dashboard({ session, onLogout }: { session: SessionData;
       />
 
       <main className="relative flex-1 overflow-y-auto">
+        {tempActive && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 px-5 py-2.5 text-sm text-amber-900">
+            <Sparkles className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Tüm özellikler sizin için geçici olarak açılmıştır — <strong>Kalan süre: {tempHours} saat {tempMinutes} dk.</strong>
+            </span>
+          </div>
+        )}
         {warn && (
           <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />

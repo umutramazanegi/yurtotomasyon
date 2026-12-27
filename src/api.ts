@@ -1,4 +1,5 @@
 import type {
+  LicenseSummary,
   SessionData,
   SiteSettings,
   PlanDef,
@@ -226,6 +227,16 @@ export const superSetStatus = (id: number, status: 'active' | 'suspended') =>
   jsonFetch(`${API_URL}/super/properties/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
 export const superExtendLicense = (id: number, plan: string, days?: number, note?: string) =>
   jsonFetch(`${API_URL}/super/properties/${id}/license`, { method: 'POST', body: JSON.stringify({ plan, days, note }) });
+export const superGrantTempAccess = (id: number, data: { hours?: number; minutes?: number; note?: string }) =>
+  jsonFetch<{ success: boolean; license: LicenseSummary }>(`${API_URL}/super/properties/${id}/temp-access`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+export const superRevokeTempAccess = (id: number, note?: string) =>
+  jsonFetch<{ success: boolean; license: LicenseSummary }>(`${API_URL}/super/properties/${id}/temp-access`, {
+    method: 'DELETE',
+    body: JSON.stringify({ note }),
+  });
 export const superSiteSettings = () => jsonFetch<SiteSettings>(`${API_URL}/super/site-settings`);
 export const superSaveSiteSettings = (data: Partial<SiteSettings>) =>
   jsonFetch(`${API_URL}/super/site-settings`, { method: 'PUT', body: JSON.stringify(data) });

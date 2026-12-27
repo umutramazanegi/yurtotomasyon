@@ -114,9 +114,11 @@ export default function Account({ session, onLogout }: { session: SessionData; o
           <div>
             <p className="font-display text-lg font-bold text-navy-900">{license?.planName || PLAN_LABEL[currentPlan] || currentPlan}</p>
             <p className="text-xs text-navy-500">
-              {license?.endDate
-                ? `Bitiş: ${new Date(license.endDate).toLocaleDateString('tr-TR')} · ${license.expired ? 'Süresi doldu' : `${license.daysRemaining} gün kaldı`}`
-                : 'Aktif lisans yok'}
+              {license?.hasFullAccess && license.tempFullAccessUntil
+                ? `VIP Demo aktif · Tüm özellikler ${new Date(license.tempFullAccessUntil).toLocaleString('tr-TR')} tarihine kadar açık`
+                : license?.endDate
+                  ? `Bitiş: ${new Date(license.endDate).toLocaleDateString('tr-TR')} · ${license.expired ? 'Süresi doldu' : `${license.daysRemaining} gün kaldı`}`
+                  : 'Aktif lisans yok'}
             </p>
           </div>
         </div>

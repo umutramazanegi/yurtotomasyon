@@ -333,10 +333,49 @@ function purgeTenantData(propertyId: number): void {
 function latestLicense(propertyId: number): any | null {
   return db.prepare('SELECT * FROM Licenses WHERE property_id = ? ORDER BY id DESC LIMIT 1').get(propertyId) || null;
 }
+function activeTempAccess(propertyId: number): { until: string; untilMs: number; grantedBy: string | null; reason: string | null } | null {
+  const rows = db
+    .prepare(
+      'SELECT temp_full_access_until, temp_full_access_granted_by, temp_full_access_reason FROM Licenses WHERE property_id = ? AND temp_full_access_until IS NOT NULL ORDER BY id DESC'
+    )
+    .all(propertyId) as any[];
+  const now = Date.now();
+  let best: { until: string; untilMs: number; grantedBy: string | null; reason: string | null } | null = null;
+  for (const r of rows) {
+    const ms = Date.parse(String(r.temp_full_access_until));
+    if (Number.isFinite(ms) && ms > now && (!best || ms > best.untilMs)) {
+      best = {
+        until: String(r.temp_full_access_until),
+        untilMs: ms,
+        grantedBy: r.temp_full_access_granted_by || null,
+        reason: r.temp_full_access_reason || null,
+      };
+    }
+  }
+  return best;
+}
 function licenseInfo(propertyId: number) {
   const lic = latestLicense(propertyId);
+  const temp = activeTempAccess(propertyId);
+  const hasFullAccess = !!temp;
+  const tempRemainingSeconds = temp ? Math.max(0, Math.ceil((temp.untilMs - Date.now()) / 1000)) : 0;
   if (!lic) {
-    return { plan: 'none', planName: 'Lisans Yok', startDate: null, endDate: null, maxBeds: 0, maxBranches: 0, daysRemaining: -1, expired: true };
+    return {
+      plan: 'none',
+      planName: 'Lisans Yok',
+      startDate: null,
+      endDate: null,
+      maxBeds: 0,
+      maxBranches: 0,
+      daysRemaining: -1,
+      expired: true,
+      hasFullAccess: false,
+      tempFullAccessActive: false,
+      tempFullAccessUntil: null,
+      tempFullAccessGrantedBy: null,
+      tempFullAccessReason: null,
+      tempFullAccessRemainingSeconds: 0,
+    };
   }
   const left = daysLeft(lic.endDate);
   return {
@@ -345,10 +384,18 @@ function licenseInfo(propertyId: number) {
     planName: PLANS[lic.plan]?.name || lic.plan,
     startDate: lic.startDate,
     endDate: lic.endDate,
-    maxBeds: lic.maxBeds,
-    maxBranches: lic.maxBranches,
+    maxBeds: hasFullAccess ? -1 : lic.maxBeds,
+    maxBranches: hasFullAccess ? -1 : lic.maxBranches,
+    originalMaxBeds: lic.maxBeds,
+    originalMaxBranches: lic.maxBranches,
     daysRemaining: left,
-    expired: left < 0,
+    expired: hasFullAccess ? false : left < 0,
+    hasFullAccess,
+    tempFullAccessActive: hasFullAccess,
+    tempFullAccessUntil: temp ? temp.until : lic.temp_full_access_until || null,
+    tempFullAccessGrantedBy: temp ? temp.grantedBy : null,
+    tempFullAccessReason: temp ? temp.reason : null,
+    tempFullAccessRemainingSeconds: tempRemainingSeconds,
   };
 }
 
@@ -491,6 +538,17 @@ CREATE TABLE IF NOT EXISTS AuditLogs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_prop ON AuditLogs(property_id, created_at);
 
+CREATE TABLE IF NOT EXISTS AdminAuditLogs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id INTEGER,
+  actor_email TEXT,
+  target_id INTEGER,
+  action TEXT NOT NULL,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON AdminAuditLogs(target_id, created_at);
+
 CREATE TABLE IF NOT EXISTS UpgradeRequests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   property_id INTEGER NOT NULL,
@@ -513,6 +571,21 @@ function auditLog(propertyId: number | null, userId: number | null, action: stri
       action,
       String(detail || '').slice(0, 800),
       ip || null,
+      new Date().toISOString()
+    );
+  } catch {
+    /* log yazımı işlemi engellemez */
+  }
+}
+
+function adminAuditLog(actor: SessionUser, targetId: number | null, action: string, details: Record<string, unknown>) {
+  try {
+    db.prepare('INSERT INTO AdminAuditLogs (actor_id, actor_email, target_id, action, details, created_at) VALUES (?,?,?,?,?,?)').run(
+      actor.id ?? null,
+      actor.email || actor.username || null,
+      targetId ?? null,
+      action,
+      JSON.stringify(details),
       new Date().toISOString()
     );
   } catch {
@@ -562,6 +635,9 @@ ensureColumn('ContactMessages', 'consent_source', 'TEXT');
 ensureColumn('ContactMessages', 'consent_ip', 'TEXT');
 ensureColumn('ContactMessages', 'unsubscribe_token', 'TEXT');
 ensureColumn('ContactMessages', 'unsubscribed_at', 'TEXT');
+ensureColumn('Licenses', 'temp_full_access_until', 'TEXT');
+ensureColumn('Licenses', 'temp_full_access_granted_by', 'TEXT');
+ensureColumn('Licenses', 'temp_full_access_reason', 'TEXT');
 
 /* ------------------------------ Seed ------------------------------ */
 
@@ -1783,6 +1859,9 @@ async function startServer() {
     if (!keyName || typeof keyName !== 'string' || !/^[a-zA-Z0-9_.-]{1,60}$/.test(keyName)) {
       return res.status(400).json({ error: 'Geçersiz anahtar' });
     }
+    if (/temp[_-]?full[_-]?access/i.test(keyName)) {
+      return res.status(403).json({ error: 'FORBIDDEN_FIELD', message: 'Bu alan yalnızca süper yönetici tarafından değiştirilebilir.' });
+    }
     const json = JSON.stringify(value);
     if (json.length > 20000) return res.status(413).json({ error: 'Değer çok büyük.' });
     db.prepare('INSERT INTO Settings (property_id, keyName, value) VALUES (?,?,?) ON CONFLICT(property_id, keyName) DO UPDATE SET value = excluded.value').run(pid, keyName, json);
@@ -2097,6 +2176,65 @@ async function startServer() {
       'INSERT INTO Licenses (property_id, plan, startDate, endDate, maxBeds, maxBranches, note, createdAt) VALUES (?,?,?,?,?,?,?,?)'
     ).run(pid, def.key, start, endDate, def.maxBeds, def.maxBranches, cleanText(note, 300) || null, new Date().toISOString());
     auditLog(pid, (req as any).user?.id ?? null, 'license.extend', `Lisans: ${def.key} ${duration} gün (bitiş ${endDate})`, req.ip);
+    res.json({ success: true, license: licenseInfo(pid) });
+  });
+
+  app.post('/api/super/properties/:id/temp-access', requireSuper, (req, res) => {
+    const actor = (req as any).user as SessionUser;
+    const pid = Number(req.params.id);
+    const prop = db.prepare('SELECT * FROM Properties WHERE id = ?').get(pid) as any;
+    if (!prop) return res.status(404).json({ error: 'NOT_FOUND', message: 'İşletme bulunamadı' });
+    const lic = latestLicense(pid);
+    if (!lic) return res.status(400).json({ error: 'NO_LICENSE', message: 'Bu işletmenin lisans kaydı bulunamadı.' });
+    const body = req.body || {};
+    const hasHours = body.hours !== undefined && body.hours !== null && body.hours !== '';
+    const rawMinutes = body.minutes ?? body.dakika;
+    let minutes = 0;
+    if (hasHours) minutes = Math.round(Number(body.hours) * 60);
+    else if (rawMinutes !== undefined && rawMinutes !== null && rawMinutes !== '') minutes = Math.round(Number(rawMinutes));
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      return res.status(400).json({ error: 'INVALID_DURATION', message: 'Geçerli bir süre (saat veya dakika) girin.' });
+    }
+    if (minutes > 60 * 24 * 90) {
+      return res.status(400).json({ error: 'INVALID_DURATION', message: 'Geçici erişim en fazla 90 gün olabilir.' });
+    }
+    const note = cleanText(body.note, 500) || null;
+    const until = new Date(Date.now() + minutes * 60000).toISOString();
+    const grantedBy = actor.email || actor.username || `#${actor.id}`;
+    db.prepare(
+      'UPDATE Licenses SET temp_full_access_until = ?, temp_full_access_granted_by = ?, temp_full_access_reason = ? WHERE id = ?'
+    ).run(until, grantedBy, note, lic.id);
+    adminAuditLog(actor, pid, 'temp_full_access.grant', {
+      tenant: prop.name,
+      tenant_code: prop.code,
+      hours: Number((minutes / 60).toFixed(2)),
+      minutes,
+      until,
+      note,
+    });
+    auditLog(pid, actor.id ?? null, 'temp_full_access.grant', `Tüm özellikler ${minutes} dk açıldı (bitiş ${until})${note ? ` — ${note}` : ''}`, req.ip);
+    res.json({ success: true, license: licenseInfo(pid) });
+  });
+
+  app.delete('/api/super/properties/:id/temp-access', requireSuper, (req, res) => {
+    const actor = (req as any).user as SessionUser;
+    const pid = Number(req.params.id);
+    const prop = db.prepare('SELECT * FROM Properties WHERE id = ?').get(pid) as any;
+    if (!prop) return res.status(404).json({ error: 'NOT_FOUND', message: 'İşletme bulunamadı' });
+    const active = activeTempAccess(pid);
+    const remainingMinutes = active ? Math.max(0, Math.ceil((active.untilMs - Date.now()) / 60000)) : 0;
+    const note = cleanText((req.body || {}).note, 500) || null;
+    db.prepare(
+      'UPDATE Licenses SET temp_full_access_until = NULL, temp_full_access_granted_by = NULL, temp_full_access_reason = NULL WHERE property_id = ?'
+    ).run(pid);
+    adminAuditLog(actor, pid, 'temp_full_access.revoke', {
+      tenant: prop.name,
+      tenant_code: prop.code,
+      previous_until: active?.until || null,
+      remaining_minutes: remainingMinutes,
+      note,
+    });
+    auditLog(pid, actor.id ?? null, 'temp_full_access.revoke', `Geçici tam erişim kapatıldı (kalan ${remainingMinutes} dk)${note ? ` — ${note}` : ''}`, req.ip);
     res.json({ success: true, license: licenseInfo(pid) });
   });
 

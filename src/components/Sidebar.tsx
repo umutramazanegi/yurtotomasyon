@@ -53,6 +53,7 @@ export default function Sidebar({
   const allowed = ROLE_ACCESS[currentUser.role] || ROLE_ACCESS.manager;
   const items = ALL_ITEMS.filter((i) => allowed.includes(i.id));
   const days = license?.daysRemaining ?? 0;
+  const vip = !!license?.hasFullAccess;
 
   return (
     <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-white/5 bg-navy-950 text-white">
@@ -62,8 +63,8 @@ export default function Sidebar({
           <p className="truncate text-sm font-semibold text-white" title={dormitoryName}>{dormitoryName}</p>
           <div className="mt-1.5 flex items-center gap-1.5">
             {license ? (
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${license.expired ? 'bg-rose-500/15 text-rose-300' : days <= 5 ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
-                {license.expired ? 'Lisans doldu' : `${license.planName} · ${days} gün`}
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${vip ? 'bg-amber-400/20 text-amber-200' : license.expired ? 'bg-rose-500/15 text-rose-300' : days <= 5 ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
+                {vip ? 'VIP Demo · Tüm özellikler' : license.expired ? 'Lisans doldu' : `${license.planName} · ${days} gün`}
               </span>
             ) : (
               <span className="text-[10px] text-navy-100/40">Lisans bilgisi yok</span>

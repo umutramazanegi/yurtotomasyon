@@ -239,8 +239,16 @@ export interface LicenseSummary {
   endDate: string | null;
   maxBeds: number;
   maxBranches: number;
+  originalMaxBeds?: number;
+  originalMaxBranches?: number;
   daysRemaining: number;
   expired: boolean;
+  hasFullAccess?: boolean;
+  tempFullAccessActive?: boolean;
+  tempFullAccessUntil?: string | null;
+  tempFullAccessGrantedBy?: string | null;
+  tempFullAccessReason?: string | null;
+  tempFullAccessRemainingSeconds?: number;
 }
 
 export interface Property {

@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2, Plus, RefreshCw, LogOut, CalendarPlus, PauseCircle, PlayCircle,
   Search, Settings2, LayoutDashboard, Mail, Phone, MapPin, X, Loader2, CheckCircle2, AlertTriangle, BellRing, Trash2,
+  Sparkles, XCircle,
 } from 'lucide-react';
 import { Brand } from './Brand';
 import { useI18n } from '../i18n';
 import {
   superProperties, superCreateProperty, superExtendLicense, superSetStatus,
   superSiteSettings, superSaveSiteSettings, superPlanRequests, superUpdatePlanRequest, superDeleteProperty,
+  superGrantTempAccess, superRevokeTempAccess,
 } from '../api';
 import type { PlanRequest, SessionData, SiteSettings, SuperProperty } from '../types';
 
@@ -24,6 +26,19 @@ function daysBadge(days: number) {
   if (days <= 5) return 'bg-amber-50 text-amber-700 ring-amber-200';
   if (days <= 30) return 'bg-sky-50 text-sky-700 ring-sky-200';
   return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+}
+
+const TEMP_PRESETS = [2, 24, 48, 72];
+
+function remainingLabel(until?: string | null) {
+  if (!until) return '0 saat';
+  const ms = new Date(until).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return '0 saat';
+  const totalMinutes = Math.ceil(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours <= 0) return `${mins} dk`;
+  return mins > 0 ? `${hours} saat ${mins} dk` : `${hours} saat`;
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -66,6 +81,11 @@ export default function SuperAdmin({
   const [licenseFor, setLicenseFor] = useState<SuperProperty | null>(null);
   const [licenseForm, setLicenseForm] = useState({ plan: 'monthly', days: '', note: '' });
   const [busy, setBusy] = useState(false);
+  const [tempFor, setTempFor] = useState<SuperProperty | null>(null);
+  const [tempPreset, setTempPreset] = useState<number | 'custom'>(2);
+  const [tempCustomHours, setTempCustomHours] = useState('');
+  const [tempNote, setTempNote] = useState('');
+  const [tempBusy, setTempBusy] = useState(false);
 
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -175,6 +195,49 @@ export default function SuperAdmin({
       flash('err', err.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openTemp = (row: SuperProperty) => {
+    setTempFor(row);
+    setTempPreset(2);
+    setTempCustomHours('');
+    setTempNote('');
+  };
+
+  const submitTemp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tempFor) return;
+    const hours = tempPreset === 'custom' ? Number(tempCustomHours) : tempPreset;
+    if (!Number.isFinite(hours) || hours <= 0) {
+      flash('err', 'Geçerli bir süre girin.');
+      return;
+    }
+    if (hours > 24 * 90) {
+      flash('err', 'En fazla 90 gün (2160 saat) açılabilir.');
+      return;
+    }
+    setTempBusy(true);
+    try {
+      await superGrantTempAccess(tempFor.id, { hours, note: tempNote.trim() || undefined });
+      flash('ok', `${tempFor.name} için tüm özellikler ${hours} saat açıldı.`);
+      setTempFor(null);
+      await load();
+    } catch (err: any) {
+      flash('err', err.message);
+    } finally {
+      setTempBusy(false);
+    }
+  };
+
+  const revokeTemp = async (row: SuperProperty) => {
+    if (!confirm(`${row.name} için VIP Demo erken kapatılsın mı? Tüm özellikler tekrar normal paket limitlerine döner.`)) return;
+    try {
+      await superRevokeTempAccess(row.id);
+      flash('ok', 'VIP Demo kapatıldı; müşteri normal paket limitlerine döndü.');
+      await load();
+    } catch (e: any) {
+      flash('err', e.message);
     }
   };
 
@@ -318,10 +381,17 @@ export default function SuperAdmin({
                         <td className="px-4 py-3 text-navy-600">
                           <span className="inline-flex items-center gap-1.5"><Mail className="h-3.5 w-3.5 text-navy-300" /> {r.email}</span>
                         </td>
-                        <td className="px-4 py-3 font-medium text-navy-700">{r.license.planName}</td>
+                        <td className="px-4 py-3 font-medium text-navy-700">
+                          <div>{r.license.planName}</div>
+                          {r.license.hasFullAccess && (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-300">
+                              <Sparkles className="h-3 w-3" /> VIP Demo Aktif ({remainingLabel(r.license.tempFullAccessUntil)} kaldı)
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
-                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${daysBadge(r.license.daysRemaining)}`}>
-                            {r.license.expired ? 'Süresi doldu' : `${r.license.daysRemaining} gün`}
+                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${r.license.hasFullAccess ? 'bg-amber-50 text-amber-700 ring-amber-200' : daysBadge(r.license.daysRemaining)}`}>
+                            {r.license.hasFullAccess ? 'Sınırsız' : r.license.expired ? 'Süresi doldu' : `${r.license.daysRemaining} gün`}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-navy-600">
@@ -333,7 +403,22 @@ export default function SuperAdmin({
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {r.license.hasFullAccess ? (
+                              <button
+                                onClick={() => revokeTemp(r)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-200"
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Erken Kapat
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => openTemp(r)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100"
+                              >
+                                <Sparkles className="h-3.5 w-3.5" /> Tüm Özellikleri Aç
+                              </button>
+                            )}
                             <button
                               onClick={() => { setLicenseFor(r); setLicenseForm({ plan: 'monthly', days: '', note: '' }); }}
                               className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100"
@@ -563,6 +648,55 @@ export default function SuperAdmin({
             </div>
             <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-navy-900 py-3 text-sm font-bold text-white hover:bg-navy-800 disabled:opacity-60">
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} İşletmeyi oluştur
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {tempFor && (
+        <Modal title={`Tüm Özellikleri Geçici Aç — ${tempFor.name}`} onClose={() => !tempBusy && setTempFor(null)}>
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-900">
+            Mevcut paket: <strong>{tempFor.license.planName}</strong> · Bitiş: <strong>{tempFor.license.endDate}</strong>. Müşterinin planı, bitiş tarihi ve deneme paketi değişmez; yalnızca seçilen süre boyunca tüm limitler ve özellikler açılır.
+          </div>
+          <form onSubmit={submitTemp} className="space-y-4">
+            <div>
+              <label className={labelCls}>Hazır süre</label>
+              <div className="grid grid-cols-4 gap-2">
+                {TEMP_PRESETS.map((h) => (
+                  <button
+                    type="button"
+                    key={h}
+                    onClick={() => setTempPreset(h)}
+                    className={`rounded-xl border px-2 py-2.5 text-sm font-bold transition ${tempPreset === h ? 'border-amber-400 bg-amber-100 text-amber-900' : 'border-navy-900/15 bg-white text-navy-600 hover:bg-navy-900/5'}`}
+                  >
+                    {h} Saat
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Özel süre (saat)</label>
+              <input
+                type="number"
+                min={0.1}
+                step="0.5"
+                className={inputCls}
+                placeholder="Örn: 12"
+                value={tempPreset === 'custom' ? tempCustomHours : ''}
+                onFocus={() => setTempPreset('custom')}
+                onChange={(e) => { setTempPreset('custom'); setTempCustomHours(e.target.value); }}
+              />
+              <p className="mt-1 text-xs text-navy-400">Hazır seçeneklerden birine tıklarsanız özel süre yerine o süre kullanılır.</p>
+            </div>
+            <div>
+              <label className={labelCls}>Not</label>
+              <textarea rows={2} className={inputCls} placeholder="Örn: Demo görüşmesi, müşteri talebi..." value={tempNote} onChange={(e) => setTempNote(e.target.value)} />
+            </div>
+            <div className="rounded-xl border border-navy-900/10 bg-paper/60 p-3 text-xs text-navy-500">
+              Seçilen süre: <strong className="text-navy-800">{tempPreset === 'custom' ? (Number(tempCustomHours) > 0 ? `${Number(tempCustomHours)} saat` : '—') : `${tempPreset} saat`}</strong>
+            </div>
+            <button disabled={tempBusy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-bold text-navy-950 hover:bg-amber-400 disabled:opacity-60">
+              {tempBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Tüm özellikleri aç
             </button>
           </form>
         </Modal>

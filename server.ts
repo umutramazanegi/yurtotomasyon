@@ -1936,15 +1936,49 @@ async function startServer() {
     }
     const trendCounts = new Map<string, number>(trendDays.map((k) => [k, 0]));
 
-    const userRows = safe(
+    const exactEmails = new Set<string>();
+    const domainRules = new Set<string>();
+    const rawExclude = req.query.exclude_emails;
+    if (rawExclude !== undefined) {
+      const excludeStr = (Array.isArray(rawExclude) ? rawExclude.join(',') : String(rawExclude)).slice(0, 8000);
+      for (const part of excludeStr.split(',').slice(0, 500)) {
+        const item = part.trim().toLowerCase();
+        if (!item) continue;
+        if (item.startsWith('*@')) {
+          const domain = item.slice(2).trim();
+          if (domain) domainRules.add(domain);
+        } else if (item.startsWith('@')) {
+          const domain = item.slice(1).trim();
+          if (domain) domainRules.add(domain);
+        } else if (!item.includes('@')) {
+          domainRules.add(item);
+        } else {
+          exactEmails.add(item);
+        }
+      }
+    }
+    const hasExcludeRules = exactEmails.size > 0 || domainRules.size > 0;
+    const isExcludedEmail = (value: unknown): boolean => {
+      if (!hasExcludeRules) return false;
+      const email = String(value ?? '').trim().toLowerCase();
+      if (!email) return false;
+      if (exactEmails.has(email)) return true;
+      const at = email.lastIndexOf('@');
+      if (at < 0) return false;
+      return domainRules.has(email.slice(at + 1));
+    };
+
+    const userRowsAll = safe(
       () =>
         db
           .prepare(
-            "SELECT id, fullName, username, email, status, createdAt, business_name FROM Users WHERE role NOT IN ('super_admin','superadmin')"
+            "SELECT id, property_id, role, fullName, username, email, status, createdAt, business_name FROM Users WHERE role NOT IN ('super_admin','superadmin')"
           )
           .all() as any[],
       []
     );
+    const userRows = hasExcludeRules ? userRowsAll.filter((u) => !isExcludedEmail(u.email)) : userRowsAll;
+    let excludedAccountCount = userRowsAll.length - userRows.length;
 
     const sortedUsers = [...userRows].sort(
       (a, b) => (parseDate(b.createdAt)?.getTime() || 0) - (parseDate(a.createdAt)?.getTime() || 0)
@@ -1970,8 +2004,26 @@ async function startServer() {
       () => {
         let active = 0;
         let trial = 0;
-        const props = db.prepare('SELECT id FROM Properties').all() as any[];
+        const props = db.prepare('SELECT id, email FROM Properties').all() as any[];
+        const usersByProperty = new Map<number, any[]>();
+        if (hasExcludeRules) {
+          for (const u of userRowsAll) {
+            if (u.property_id === null || u.property_id === undefined) continue;
+            const list = usersByProperty.get(u.property_id);
+            if (list) list.push(u);
+            else usersByProperty.set(u.property_id, [u]);
+          }
+        }
         for (const p of props) {
+          if (hasExcludeRules) {
+            const propUsers = usersByProperty.get(p.id) || [];
+            const owners = propUsers.filter((u) => u.role === 'manager');
+            const excluded = isExcludedEmail(p.email) || owners.some((u) => isExcludedEmail(u.email));
+            if (excluded) {
+              if (!propUsers.some((u) => isExcludedEmail(u.email))) excludedAccountCount++;
+              continue;
+            }
+          }
           const info = licenseInfo(p.id);
           if (!info.expired) active++;
           if (info.plan === 'trial') trial++;
@@ -1993,7 +2045,7 @@ async function startServer() {
     );
     const pendingRequests = requestRows.filter((r) => r.status === 'pending').length;
     const recentRequests = requestRows
-      .filter((r) => r.status === 'pending' || r.status === 'contacted')
+      .filter((r) => (r.status === 'pending' || r.status === 'contacted') && !isExcludedEmail(r.property_email))
       .sort(
         (a, b) => (parseDate(b.created_at)?.getTime() || 0) - (parseDate(a.created_at)?.getTime() || 0)
       )
@@ -2015,7 +2067,8 @@ async function startServer() {
       return false;
     };
     const unreadMessages = messageRows.filter((m) => !isRead(m)).length;
-    const recentMessages = [...messageRows]
+    const recentMessages = messageRows
+      .filter((m) => !isExcludedEmail(m.email))
       .sort(
         (a, b) => (parseDate(b.createdAt)?.getTime() || 0) - (parseDate(a.createdAt)?.getTime() || 0)
       )
@@ -2036,6 +2089,7 @@ async function startServer() {
       totalUsers: userRows.length,
       activeLicenses: licenseStats.active,
       trialUsers: licenseStats.trial,
+      excludedUsers: degraded ? 0 : excludedAccountCount,
       newUsers7d,
       pendingRequests,
       unreadMessages,

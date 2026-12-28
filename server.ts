@@ -1885,6 +1885,167 @@ async function startServer() {
     res.json({ success: true });
   });
 
+  /* --------------------- hub stats (server-to-server, read-only) --------------------- */
+  app.get('/api/hub/stats', (req, res) => {
+    const secret = process.env.HUB_STATS_SECRET || '';
+    const provided = req.headers['x-hub-secret'];
+    if (!secret || typeof provided !== 'string' || !provided) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    const providedHash = crypto.createHash('sha256').update(provided).digest();
+    const secretHash = crypto.createHash('sha256').update(secret).digest();
+    if (!crypto.timingSafeEqual(providedHash, secretHash)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    let degraded = false;
+    const safe = <T,>(fn: () => T, fallback: T): T => {
+      try {
+        return fn();
+      } catch {
+        degraded = true;
+        return fallback;
+      }
+    };
+
+    const parseDate = (value: unknown): Date | null => {
+      if (value === null || value === undefined) return null;
+      let raw = String(value).trim();
+      if (!raw) return null;
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw)) {
+        raw = raw.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? '' : 'Z');
+      }
+      const ms = Date.parse(raw);
+      return Number.isFinite(ms) ? new Date(ms) : null;
+    };
+    const toIsoStr = (value: unknown): string => {
+      const d = parseDate(value);
+      if (d) return d.toISOString();
+      return value === null || value === undefined ? '' : String(value);
+    };
+    const dayKey = (d: Date): string =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const trendDays: string[] = [];
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(todayStart);
+      d.setDate(d.getDate() - i);
+      trendDays.push(dayKey(d));
+    }
+    const trendCounts = new Map<string, number>(trendDays.map((k) => [k, 0]));
+
+    const userRows = safe(
+      () =>
+        db
+          .prepare(
+            "SELECT id, fullName, username, email, status, createdAt, business_name FROM Users WHERE role NOT IN ('super_admin','superadmin')"
+          )
+          .all() as any[],
+      []
+    );
+
+    const sortedUsers = [...userRows].sort(
+      (a, b) => (parseDate(b.createdAt)?.getTime() || 0) - (parseDate(a.createdAt)?.getTime() || 0)
+    );
+    for (const u of userRows) {
+      const d = parseDate(u.createdAt);
+      if (!d) continue;
+      const key = dayKey(d);
+      const cur = trendCounts.get(key);
+      if (cur !== undefined) trendCounts.set(key, cur + 1);
+    }
+    const dailyTrend = trendDays.map((date) => ({ date, count: trendCounts.get(date) || 0 }));
+    const newUsers7d = dailyTrend.reduce((sum, d) => sum + d.count, 0);
+
+    const recentUsers = sortedUsers.slice(0, 5).map((u) => ({
+      name: u.fullName || u.business_name || u.username || u.email || '',
+      email: u.email || u.username || '',
+      status: u.status || 'active',
+      date: toIsoStr(u.createdAt),
+    }));
+
+    const licenseStats = safe(
+      () => {
+        let active = 0;
+        let trial = 0;
+        const props = db.prepare('SELECT id FROM Properties').all() as any[];
+        for (const p of props) {
+          const info = licenseInfo(p.id);
+          if (!info.expired) active++;
+          if (info.plan === 'trial') trial++;
+        }
+        return { active, trial };
+      },
+      { active: 0, trial: 0 }
+    );
+
+    const requestRows = safe(
+      () =>
+        db
+          .prepare(
+            `SELECT r.*, p.name AS property_name, p.email AS property_email
+             FROM UpgradeRequests r LEFT JOIN Properties p ON p.id = r.property_id`
+          )
+          .all() as any[],
+      []
+    );
+    const pendingRequests = requestRows.filter((r) => r.status === 'pending').length;
+    const recentRequests = requestRows
+      .filter((r) => r.status === 'pending' || r.status === 'contacted')
+      .sort(
+        (a, b) => (parseDate(b.created_at)?.getTime() || 0) - (parseDate(a.created_at)?.getTime() || 0)
+      )
+      .slice(0, 5)
+      .map((r) => ({
+        id: r.id,
+        name: r.property_name || '',
+        email: r.property_email || '',
+        type: r.request_type || r.requested_plan || '',
+        date: toIsoStr(r.created_at),
+        detail: `Plan: ${r.requested_plan || '-'}${r.note ? ` — ${String(r.note).slice(0, 180)}` : ''}`,
+      }));
+
+    const messageRows = safe(() => db.prepare('SELECT * FROM ContactMessages').all() as any[], []);
+    const isRead = (m: any): boolean => {
+      if ('read' in m) return m.read === 1 || m.read === true || m.read === '1';
+      if ('is_read' in m) return m.is_read === 1 || m.is_read === true || m.is_read === '1';
+      if ('read_at' in m) return !!m.read_at;
+      return false;
+    };
+    const unreadMessages = messageRows.filter((m) => !isRead(m)).length;
+    const recentMessages = [...messageRows]
+      .sort(
+        (a, b) => (parseDate(b.createdAt)?.getTime() || 0) - (parseDate(a.createdAt)?.getTime() || 0)
+      )
+      .slice(0, 5)
+      .map((m) => ({
+        id: m.id,
+        name: m.name || '',
+        email: m.email || '',
+        subject: m.subject || '',
+        message: String(m.message || '').slice(0, 180),
+        read: isRead(m),
+        date: toIsoStr(m.createdAt),
+      }));
+
+    return res.status(200).json({
+      project: 'apart',
+      status: degraded ? 'degraded' : 'online',
+      totalUsers: userRows.length,
+      activeLicenses: licenseStats.active,
+      trialUsers: licenseStats.trial,
+      newUsers7d,
+      pendingRequests,
+      unreadMessages,
+      recentUsers,
+      recentRequests,
+      recentMessages,
+      dailyTrend,
+    });
+  });
+
   /* --------------------- public site --------------------- */
   app.get('/api/site-settings', (_req, res) => {
     const rows = db.prepare('SELECT keyName, value FROM SiteSettings').all() as any[];

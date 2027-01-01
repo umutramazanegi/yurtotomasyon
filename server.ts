@@ -1885,6 +1885,34 @@ async function startServer() {
     res.json({ success: true });
   });
 
+  /* --------------------- hub maintenance (server-to-server, x-hub-secret) --------------------- */
+  const hubSecretOk = (req: any): boolean => {
+    const secret = process.env.HUB_STATS_SECRET || '';
+    const provided = req.headers['x-hub-secret'];
+    if (!secret || typeof provided !== 'string' || !provided) return false;
+    const a = crypto.createHash('sha256').update(provided).digest();
+    const b = crypto.createHash('sha256').update(secret).digest();
+    return crypto.timingSafeEqual(a, b);
+  };
+  app.get('/api/hub/maintenance', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!hubSecretOk(req)) return res.status(401).json({ error: 'Unauthorized' });
+    res.json({
+      mode: getSiteSetting('maintenance_mode') === '1',
+      message: getSiteSetting('maintenance_message') || '',
+    });
+  });
+  app.post('/api/hub/maintenance', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!hubSecretOk(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const b = req.body || {};
+    const mode = b.mode === true || b.mode === '1' || b.mode === 1;
+    const message = String(b.message ?? getSiteSetting('maintenance_message') ?? '').slice(0, 500);
+    upsertSiteSetting('maintenance_mode', mode ? '1' : '0');
+    if (message) upsertSiteSetting('maintenance_message', message);
+    res.json({ ok: true, mode, message: message || getSiteSetting('maintenance_message') || '' });
+  });
+
   /* --------------------- hub stats (server-to-server, read-only) --------------------- */
   app.get('/api/hub/stats', (req, res) => {
     const secret = process.env.HUB_STATS_SECRET || '';
